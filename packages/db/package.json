@@ -25,6 +25,6 @@
     "@charthouse/tsconfig": "workspace:*",
     "@types/bun": "^1.4.4",
     "drizzle-kit": "0.31.11",
-    "typescript": "^5"
+    "typescript": "^7"
   }
 }

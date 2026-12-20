@@ -28,6 +28,6 @@
     "@charthouse/tsconfig": "workspace:*",
     "@types/bun": "^1.4.4",
     "age-encryption": "^0.3.1",
-    "typescript": "^5"
+    "typescript": "^7"
   }
 }
