@@ -1,0 +1,22 @@
+{{- /* A PodDisruptionBudget for each component running more than one replica. */ -}}
+{{- range $component := list "api" "web" "renderer" "scanner" }}
+{{- $v := index $.Values $component }}
+{{- $enabled := or (eq $component "api") (eq $component "web") $v.enabled }}
+{{- $replicas := include "charthouse.replicas" (dict "ctx" $ "component" $component) | int }}
+{{- $pdb := ternary $v.podDisruptionBudget true (hasKey $v "podDisruptionBudget") }}
+{{- if and $enabled (gt $replicas 1) $pdb }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "charthouse.fullname" $ }}-{{ $component }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" $component) | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "charthouse.selectorLabels" (dict "ctx" $ "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}

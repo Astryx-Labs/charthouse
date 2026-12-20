@@ -1,0 +1,1 @@
+ALTER TABLE "gitops_repos" ADD COLUMN "auth" text DEFAULT 'token' NOT NULL;

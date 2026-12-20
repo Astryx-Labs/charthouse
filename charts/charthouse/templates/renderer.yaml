@@ -1,0 +1,67 @@
+{{- if .Values.renderer.enabled }}
+{{- $fullname := include "charthouse.fullname" . }}
+{{- $replicas := include "charthouse.replicas" (dict "ctx" $ "component" "renderer") | int }}
+# The sandboxed renderer: the only place chart templates are evaluated (helm template). No network egress (see
+# its NetworkPolicy), no credentials beyond the token the API calls it with, no service account token, a read-only
+# root filesystem and a small in-memory /tmp.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-renderer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "renderer") | nindent 4 }}
+spec:
+  replicas: {{ $replicas }}
+  selector:
+    matchLabels:
+      {{- include "charthouse.selectorLabels" (dict "ctx" $ "component" "renderer") | nindent 6 }}
+  template:
+    metadata:
+      {{- include "charthouse.podMeta" (dict "ctx" $ "component" "renderer") | nindent 6 }}
+    spec:
+      {{- include "charthouse.podCommon" (dict "ctx" $ "component" "renderer" "replicas" $replicas "spread" .Values.renderer.topologySpreadConstraints) | nindent 6 }}
+      containers:
+        - name: renderer
+          image: {{ include "charthouse.image" (dict "ctx" $ "component" "renderer" "suffix" "-renderer") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8090 }
+          env:
+            - name: RENDERER_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ include "charthouse.secretName" . }}, key: RENDERER_TOKEN } }
+            - { name: RENDER_TMP_DIR, value: /tmp }
+            {{- include "charthouse.envMap" .Values.renderer.env| trim | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          # CPU and memory bound every helm process (it runs inside this container).
+          resources:
+            {{- include "charthouse.resources" (dict "ctx" $ "component" "renderer" "values" .Values.renderer) | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      terminationGracePeriodSeconds: 30
+      volumes:
+        # Private per-render dirs (mkdtemp 0700, removed after each render); memory-backed.
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-renderer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "renderer") | nindent 4 }}
+spec:
+  selector:
+    {{- include "charthouse.selectorLabels" (dict "ctx" $ "component" "renderer") | nindent 4 }}
+  ports:
+    - { name: http, port: 8090, targetPort: http }
+{{- end }}

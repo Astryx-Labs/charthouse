@@ -1,0 +1,73 @@
+{{- /*
+Enterprise installs: create the first owner and organization after install (apps/api auth:create-owner, bundled
+into the API image as create-owner.js), so nobody needs the setup code. Runs once (post-install), after its own
+migrate init container has brought the schema up to date. The password comes from a Secret the operator creates.
+*/ -}}
+{{- if .Values.owner.email }}
+{{- $fullname := include "charthouse.fullname" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-create-owner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "owner") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      {{- include "charthouse.podMeta" (dict "ctx" $ "component" "owner") | nindent 6 }}
+    spec:
+      {{- include "charthouse.podCommon" (dict "ctx" $ "component" "owner" "replicas" 1 "spread" list) | nindent 6 }}
+      restartPolicy: OnFailure
+      initContainers:
+        - name: migrate
+          image: {{ include "charthouse.image" (dict "ctx" $ "component" "migrate" "suffix" "-migrate") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "charthouse.databaseEnv" .| trim | nindent 12 }}
+            {{- if include "charthouse.caEnabled" . }}
+            - { name: NODE_EXTRA_CA_CERTS, value: /etc/charthouse/ca/{{ .Values.caBundle.key }} }
+            {{- end }}
+          resources:
+            {{- include "charthouse.resources" (dict "ctx" $ "component" "migrate" "values" dict) | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          {{- if include "charthouse.caEnabled" . }}
+          volumeMounts:
+            - { name: ca-bundle, mountPath: /etc/charthouse/ca, readOnly: true }
+          {{- end }}
+      containers:
+        - name: create-owner
+          image: {{ include "charthouse.image" (dict "ctx" $ "component" "api" "suffix" "-api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["bun", "create-owner.js", "--email", {{ .Values.owner.email | quote }}, "--name", {{ required "owner.name is required with owner.email" .Values.owner.name | quote }}, "--org", {{ .Values.owner.org | quote }}]
+          env:
+            - { name: NODE_ENV, value: production }
+            - { name: PUBLIC_URL, value: {{ include "charthouse.publicUrl" . | quote }} }
+            {{- include "charthouse.databaseEnv" .| trim | nindent 12 }}
+            - name: BETTER_AUTH_SECRET
+              valueFrom: { secretKeyRef: { name: {{ include "charthouse.secretName" . }}, key: BETTER_AUTH_SECRET } }
+            - name: OWNER_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ required "owner.existingSecret (a Secret with the owner's password) is required with owner.email" .Values.owner.existingSecret }}, key: {{ .Values.owner.existingSecretKey }} } }
+            {{- if include "charthouse.caEnabled" . }}
+            - { name: NODE_EXTRA_CA_CERTS, value: /etc/charthouse/ca/{{ .Values.caBundle.key }} }
+            {{- end }}
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- if include "charthouse.caEnabled" . }}
+            - { name: ca-bundle, mountPath: /etc/charthouse/ca, readOnly: true }
+            {{- end }}
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        {{- include "charthouse.caVolume" .| trim | nindent 8 }}
+{{- end }}

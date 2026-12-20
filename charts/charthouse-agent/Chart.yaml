@@ -1,0 +1,16 @@
+apiVersion: v2
+name: charthouse-agent
+description: >-
+  Charthouse spoke agent: reports a cluster's releases and CRDs to the hub (outbound only, read-only by default) and,
+  for clusters on a direct delivery driver, runs commands the hub signed.
+type: application
+# The release workflow sets both from the tag: version = X.Y.Z, appVersion = vX.Y.Z (the image tag).
+version: 0.3.21
+appVersion: "v0.3.21"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/Astryx-Labs/charthouse
+sources:
+  - https://github.com/Astryx-Labs/charthouse
+keywords: [helm, crd, gitops, agent]
+annotations:
+  artifacthub.io/license: Apache-2.0

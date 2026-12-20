@@ -1,0 +1,30 @@
+{
+  "name": "@charthouse/db",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Drizzle schema, client, migrations (Drizzle Kit) and the migrator. Server-only.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "bun src/migrate.ts",
+    "build:migrate": "bun build src/migrate.ts --target=bun --outfile=dist/migrate.js"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.3",
+    "postgres": "3.4.9"
+  },
+  "devDependencies": {
+    "@charthouse/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "drizzle-kit": "0.31.11",
+    "typescript": "^5"
+  }
+}

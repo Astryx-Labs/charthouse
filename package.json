@@ -1,0 +1,29 @@
+{
+  "name": "charthouse",
+  "private": true,
+  "license": "Apache-2.0",
+  "packageManager": "bun@1.4.4",
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "charts"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint --continue",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "bun run --cwd packages/db db:generate",
+    "db:migrate": "bun run --cwd packages/db db:migrate",
+    "api": "bun run --cwd apps/api",
+    "web": "bun run --cwd apps/web",
+    "test:db": "bun scripts/test-db.ts"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.4"
+  },
+  "overrides": {
+    "dompurify": "3.5.1"
+  }
+}

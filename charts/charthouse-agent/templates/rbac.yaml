@@ -1,0 +1,256 @@
+{{- $fullname := include "agent.fullname" . }}
+# Read-only access to what the agent reports. No create/update/delete here; write rights are the opt-ins below.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+rules:
+  # Live CRDs: versions, status.storedVersions, spec (hashed; not sent).
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list"]
+  # Flux HelmReleases and Argo CD Applications (skipped if not installed).
+  - apiGroups: ["helm.toolkit.fluxcd.io"]
+    resources: ["helmreleases"]
+    verbs: ["get", "list"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["get", "list"]
+  # Where each Flux release comes from (chart source URLs, the Kustomization that applies it). URLs and secret
+  # NAMES only; Secrets themselves are not read.
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["helmrepositories", "ocirepositories", "gitrepositories"]
+    verbs: ["get", "list"]
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    verbs: ["get", "list"]
+  # Flux image automation (keep current): the images each ImagePolicy resolved, the paths automations rewrite.
+  - apiGroups: ["image.toolkit.fluxcd.io"]
+    resources: ["imagepolicies", "imageupdateautomations"]
+    verbs: ["get", "list"]
+  # Workload health and running images per release (no pod specs, names or logs are sent).
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  # Resource tree per release: owned objects' status and Warning events. ConfigMaps and ServiceAccounts metadata
+  # only; Secrets are not listed for this.
+  - apiGroups: [""]
+    resources: ["services", "configmaps", "serviceaccounts", "events"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["list"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["list"]
+  # Trivy Operator VulnerabilityReports (skipped when not installed).
+  - apiGroups: ["aquasecurity.github.io"]
+    resources: ["vulnerabilityreports"]
+    verbs: ["list"]
+  {{- with .Values.customResourceGroups }}
+  # Custom resource counts and preflight for these CRD groups (customResourceGroups).
+  - apiGroups: {{ toJson . }}
+    resources: ["*"]
+    verbs: ["list"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}
+{{ include "agent.subjects" . }}
+{{- if .Values.helmSecrets }}
+---
+# OPT-IN helmSecrets: releases installed with plain Helm. RBAC can't narrow listing Secrets by type or label, so this
+# lets the agent list EVERY Secret in the cluster; it selects helm.sh/release.v1 ones and never sends values.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-helm-secrets
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-helm-secrets
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-helm-secrets
+{{ include "agent.subjects" . }}
+{{- end }}
+{{- if .Values.applyCrds }}
+---
+# OPT-IN applyCrds: server-side apply of CRDs for signed apply-crds commands (field manager "charthouse", never
+# forced). Cluster-scoped: a CRD change affects every namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-crds
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-crds
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-crds
+{{ include "agent.subjects" . }}
+{{- end }}
+{{- if .Values.admissionPolicies }}
+---
+# OPT-IN admissionPolicies: server-side apply (or delete) the signature policy Charthouse generates for signed
+# apply-admission-policy commands: a Sigstore ClusterImagePolicy or a Kyverno ClusterPolicy, nothing else. Cluster-
+# scoped; matches the cluster's "admission policies" opt-in in Charthouse (helm / managed drivers).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-admission
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["policy.sigstore.dev"]
+    resources: ["clusterimagepolicies"]
+    verbs: ["get", "create", "patch", "delete"]
+  - apiGroups: ["kyverno.io"]
+    resources: ["clusterpolicies"]
+    verbs: ["get", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-admission
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-admission
+{{ include "agent.subjects" . }}
+{{- end }}
+{{- if .Values.storageMigration.enabled }}
+{{- if not .Values.storageMigration.groups }}{{ fail "storageMigration.groups: list the API groups of the CRDs Charthouse may migrate" }}{{ end }}
+---
+# OPT-IN storageMigration: rewrite custom resources unchanged (get/list/update on the listed groups only), then
+# patch the CRD's status.storedVersions. Can't be undone safely; plans say so before the upgrade.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-storage-migration
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions/status"]
+    verbs: ["patch"]
+    {{- with .Values.storageMigration.crdNames }}
+    resourceNames: {{ toJson . }}
+    {{- end }}
+  - apiGroups: {{ toJson .Values.storageMigration.groups }}
+    resources: ["*"]
+    verbs: ["get", "list", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-storage-migration
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-storage-migration
+{{ include "agent.subjects" . }}
+{{- end }}
+{{- if .Values.direct.enabled }}
+{{- if not .Values.direct.namespaces }}{{ fail "direct.namespaces: list the namespaces Charthouse may deploy into (one RoleBinding each)" }}{{ end }}
+{{- if .Values.direct.externalSecrets }}
+---
+# ExternalSecrets in release namespaces (chart secrets with the External Secrets backend). Nothing reads values.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-secrets
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets"]
+    verbs: ["get", "create", "patch"]
+{{- end }}
+{{- range .Values.direct.namespaces }}
+---
+# OPT-IN direct: helm upgrade --install / rollback / uninstall for signed commands, in namespace {{ . }} only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-direct
+  namespace: {{ . }}
+  labels:
+    {{- include "agent.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admin
+{{ include "agent.subjects" $ }}
+{{- if $.Values.direct.externalSecrets }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-secrets
+  namespace: {{ . }}
+  labels:
+    {{- include "agent.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-secrets
+{{ include "agent.subjects" $ }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,64 @@
+{{- $fullname := include "charthouse.fullname" . }}
+{{- $replicas := include "charthouse.replicas" (dict "ctx" $ "component" "web") | int }}
+# Charthouse web app: no database and no secrets. It reaches the API at API_URL and proxies /api/auth, /api/v1,
+# /api/openapi.json and /api/reference on its own origin; this is the Service people reach.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-web
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "web") | nindent 4 }}
+spec:
+  replicas: {{ $replicas }}
+  selector:
+    matchLabels:
+      {{- include "charthouse.selectorLabels" (dict "ctx" $ "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      {{- include "charthouse.podMeta" (dict "ctx" $ "component" "web") | nindent 6 }}
+    spec:
+      {{- include "charthouse.podCommon" (dict "ctx" $ "component" "web" "replicas" $replicas "spread" .Values.web.topologySpreadConstraints) | nindent 6 }}
+      containers:
+        - name: web
+          image: {{ include "charthouse.image" (dict "ctx" $ "component" "web" "suffix" "") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: API_URL, value: "http://{{ $fullname }}-api:3001" }
+            # The public origin (the API's PUBLIC_URL): the Origin of server-side API calls (the API's CSRF guard).
+            - { name: PUBLIC_URL, value: {{ include "charthouse.publicUrl" . | quote }} }
+            # The hub URL shown in agent install instructions.
+            - { name: AGENT_HUB_URL, value: {{ include "charthouse.agentHubUrl" . | quote }} }
+            {{- include "charthouse.envMap" .Values.web.env| trim | nindent 12 }}
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 10
+          resources:
+            {{- include "charthouse.resources" (dict "ctx" $ "component" "web" "values" .Values.web) | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            # Next.js writes its fetch/image cache here.
+            - { name: next-cache, mountPath: /app/apps/web/.next/cache }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: next-cache, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-web
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "web") | nindent 4 }}
+spec:
+  selector:
+    {{- include "charthouse.selectorLabels" (dict "ctx" $ "component" "web") | nindent 4 }}
+  ports:
+    - { name: http, port: 3000, targetPort: http }

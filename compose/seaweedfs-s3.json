@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "charthouse",
+      "credentials": [{ "accessKey": "charthouse", "secretKey": "charthouse-dev-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

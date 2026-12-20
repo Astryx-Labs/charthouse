@@ -1,0 +1,28 @@
+# OPT-IN: lets the agent server-side apply CustomResourceDefinitions for signed
+# `apply-crds` commands (field manager "charthouse", never forced). This is
+# cluster-scoped: a CRD change affects every namespace.
+#
+# Apply only together with "Apply CRDs" turned on for the cluster in Charthouse
+# (a separate opt-in from direct apply). Charthouse never downgrades or deletes
+# CRDs; `helm rollback` doesn't revert them either, and plans say so.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: charthouse-agent-crds
+rules:
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: charthouse-agent-crds
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: charthouse-agent-crds
+subjects:
+  - kind: ServiceAccount
+    name: charthouse-agent
+    namespace: charthouse-agent

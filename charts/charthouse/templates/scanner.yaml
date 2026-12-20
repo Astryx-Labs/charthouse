@@ -1,0 +1,107 @@
+{{- if .Values.scanner.enabled }}
+{{- $fullname := include "charthouse.fullname" . }}
+{{- $replicas := include "charthouse.replicas" (dict "ctx" $ "component" "scanner") | int }}
+{{- $pvc := include "charthouse.scannerPersistence" . }}
+# The image scanner: Trivy on images pinned by digest, against a mirrored vulnerability DB. Egress to registries and
+# the Trivy DB registry only; no cluster access, no credentials of its own (pull credentials arrive per request).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-scanner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "scanner") | nindent 4 }}
+spec:
+  replicas: {{ $replicas }}
+  {{- if $pvc }}
+  # The DB volume is ReadWriteOnce.
+  strategy: { type: Recreate }
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "charthouse.selectorLabels" (dict "ctx" $ "component" "scanner") | nindent 6 }}
+  template:
+    metadata:
+      {{- include "charthouse.podMeta" (dict "ctx" $ "component" "scanner") | nindent 6 }}
+    spec:
+      {{- include "charthouse.podCommon" (dict "ctx" $ "component" "scanner" "replicas" $replicas "spread" list) | nindent 6 }}
+      containers:
+        - name: scanner
+          image: {{ include "charthouse.image" (dict "ctx" $ "component" "scanner" "suffix" "-scanner") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8091 }
+          env:
+            - name: SCANNER_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ include "charthouse.secretName" . }}, key: SCANNER_TOKEN } }
+            - { name: SCAN_TMP_DIR, value: /tmp }
+            - { name: SCANNER_DB_DIR, value: /var/lib/charthouse-scanner }
+            {{- with .Values.securityFeeds.trivyDbRepository }}
+            - { name: TRIVY_DB_REPOSITORY, value: {{ . | quote }} }
+            {{- end }}
+            {{- include "charthouse.envMap" .Values.scanner.env| trim | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- include "charthouse.resources" (dict "ctx" $ "component" "scanner" "values" .Values.scanner) | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: db, mountPath: /var/lib/charthouse-scanner }
+            {{- if include "charthouse.caEnabled" . }}
+            # Trivy (Go) runs with a minimal environment, so the extra CA goes where Go looks by default: every file
+            # in /etc/pki/tls/certs is added to the system roots.
+            - { name: ca-bundle, mountPath: /etc/pki/tls/certs, readOnly: true }
+            {{- end }}
+      terminationGracePeriodSeconds: 60
+      volumes:
+        # Per-scan dirs (pulled layers for one scan, removed afterwards). Disk-backed: images can be large.
+        - name: tmp
+          emptyDir: { sizeLimit: 8Gi }
+        # The Trivy DB mirror (~1 GB per generation, two kept).
+        {{- if $pvc }}
+        - name: db
+          persistentVolumeClaim: { claimName: {{ $fullname }}-scanner-db }
+        {{- else }}
+        - name: db
+          emptyDir: { sizeLimit: 4Gi }
+        {{- end }}
+        {{- include "charthouse.caVolume" .| trim | nindent 8 }}
+{{- if $pvc }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullname }}-scanner-db
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "scanner") | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.scanner.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.scanner.persistence.size }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-scanner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "scanner") | nindent 4 }}
+spec:
+  selector:
+    {{- include "charthouse.selectorLabels" (dict "ctx" $ "component" "scanner") | nindent 4 }}
+  ports:
+    - { name: http, port: 8091, targetPort: http }
+{{- end }}

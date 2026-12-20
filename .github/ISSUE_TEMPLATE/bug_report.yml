@@ -1,0 +1,69 @@
+name: Bug report
+description: Something in Charthouse doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Security problems go to [Security Advisories](https://github.com/Astryx-Labs/charthouse/security/advisories/new), not here.
+        Please remove secrets, tokens, kubeconfigs and internal host names from anything you paste.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Import chart ...
+        2. Plan a rollout to ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Charthouse version
+      description: Shown under Settings, or the image tag (e.g. v0.3.27).
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      multiple: true
+      options:
+        - Web UI
+        - API
+        - Spoke agent
+        - Renderer
+        - Scanner
+        - Helm charts / deploy manifests
+        - Documentation
+        - Other
+  - type: dropdown
+    id: driver
+    attributes:
+      label: Delivery driver (if relevant)
+      multiple: true
+      options:
+        - flux
+        - argocd
+        - helm
+        - managed
+        - not relevant
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: How Charthouse runs (Helm chart, compose.full.yaml, from source), Kubernetes version, Postgres version.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and output
+      description: Relevant API, agent or browser console output.
+      render: text

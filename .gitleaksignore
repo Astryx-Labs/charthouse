@@ -1,0 +1,8 @@
+# Deliberate fake values in tests (they check that secrets are never sent or stored):
+# base64 of "secret-key" in a fake TLS Secret
+9ec41c1d77d58ca978e5d8a861ced2ad599b82e4:apps/agent/src/resources.test.ts:generic-api-key:53
+# sha256("test") as a token hash, and the sample JWT the sanitizer must redact
+a30b818eca3ab95e5c9e62e2034fe683aeb43932:packages/domain/src/audit.test.ts:generic-api-key:11
+a30b818eca3ab95e5c9e62e2034fe683aeb43932:packages/domain/src/audit.test.ts:jwt:50
+# An image tag after "billing-api:" in a test fixture, not a key
+63bee92be77bcc223ea1e4bdab937de71b0ea85b:packages/core/src/running-version.test.ts:generic-api-key:32

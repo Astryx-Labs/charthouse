@@ -1,0 +1,1 @@
+ALTER TABLE "secret_stores" ALTER COLUMN "name_template" SET DEFAULT '{namespace}-secret-store';

@@ -1,0 +1,4 @@
+{
+  "extends": "@charthouse/tsconfig/base.json",
+  "include": ["src", "drizzle.config.ts"]
+}

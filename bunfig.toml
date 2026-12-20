@@ -1,0 +1,4 @@
+# Workspace-wide install settings:
+# one flat, hoisted node_modules at the root and exactly one copy of React.
+[install]
+linker = "hoisted"

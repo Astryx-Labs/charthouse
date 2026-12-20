@@ -1,0 +1,244 @@
+# Charthouse hub. The one value you must set is publicUrl:
+#
+#   helm install charthouse oci://ghcr.io/astryx-labs/charts/charthouse \
+#     --namespace charthouse --create-namespace --set publicUrl=https://charthouse.example.com
+#
+# Everything else has a working default: bundled Postgres, generated secrets, the renderer and scanner, and an
+# Ingress for publicUrl. docs/handbook/kubernetes.md has the enterprise values example.
+
+# The web app's public origin (scheme + host, no path). The single source for the API's PUBLIC_URL (CORS, auth
+# callbacks, invitation links), the web app's PUBLIC_URL, the Ingress / HTTPRoute host and, unless agentHubUrl is
+# set, the hub URL agents are told to report to.
+publicUrl: ""
+
+# Where agents in other clusters reach the hub (the web app's AGENT_HUB_URL). Empty: publicUrl, and the Ingress /
+# HTTPRoute routes publicUrl/api/agent/* to the API. A different host gets its own rule carrying only /api/agent/*.
+agentHubUrl: ""
+
+# default: 2 replicas of the API, web and renderer, PodDisruptionBudgets, the Trivy DB on an emptyDir.
+# small:   1 replica of each, lower requests, the Trivy DB on a PersistentVolumeClaim (no 1 GB re-download per restart).
+# Per-component replicas / resources below override the profile.
+profile: default
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  # Each component is <repository>:<tag><suffix>: -api, -migrate, -renderer, -scanner; the web image has none.
+  # Point it at your mirror for air-gapped installs. Every image is cosign-signed (keyless, GitHub OIDC).
+  repository: ghcr.io/astryx-labs/charthouse
+  # Empty: the chart's appVersion (vX.Y.Z), so a chart version always runs its own images.
+  tag: ""
+  # Pin by digest (sha256:...); a digest wins over the tag.
+  digests:
+    api: ""
+    migrate: ""
+    web: ""
+    renderer: ""
+    scanner: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The hub's own keys: BETTER_AUTH_SECRET, RENDERER_TOKEN, SCANNER_TOKEN (one key each, read by both sides),
+# POSTGRES_PASSWORD (bundled Postgres), METRICS_TOKEN (metrics.enabled). Empty existingSecret: the chart generates
+# them once into <fullname>-secrets and keeps them across upgrades (lookup; the Secret also survives uninstall).
+# Generated values are part of Helm's release record. With Argo CD (helm template: no lookup) or a secret manager,
+# create the Secret yourself with those keys and name it here.
+secrets:
+  existingSecret: ""
+
+postgres:
+  # A single-replica Postgres StatefulSet with a PVC: fine to try Charthouse and for small installs. For production
+  # use an HA Postgres (CloudNativePG, a managed database) with external.* below and backups (docs/handbook/backup.md).
+  bundled: true
+  image:
+    repository: docker.io/library/postgres
+    tag: 17-alpine
+    digest: ""
+  database: charthouse
+  username: charthouse
+  persistence:
+    size: 10Gi
+    storageClass: ""
+  resources: {}
+  external:
+    # The full connection string (postgresql://user:pass@host:5432/db?sslmode=require). Stored in <fullname>-secrets;
+    # prefer existingSecret.
+    url: ""
+    existingSecret: ""
+    existingSecretKey: DATABASE_URL
+
+# Blob store for original chart archives (BLOB_STORE=s3). Off: archives live in Postgres.
+s3:
+  enabled: false
+  endpoint: ""        # https://s3.eu-west-1.amazonaws.com, http://seaweedfs-s3.storage.svc:8333
+  bucket: charthouse
+  region: ""
+  # A Secret with S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY (never in the database).
+  existingSecret: ""
+  # NetworkPolicy peers for an in-cluster endpoint (port taken from endpoint). Public endpoints on 443 need nothing.
+  networkPolicyPeers:
+    - namespaceSelector: {}
+      podSelector:
+        matchLabels: { app.kubernetes.io/name: seaweedfs }
+
+# Single sign-on over OIDC (all three or none).
+oidc:
+  enabled: false
+  discoveryUrl: ""    # https://sso.example.com/.well-known/openid-configuration
+  clientId: ""
+  # A Secret holding the client secret.
+  existingSecret: ""
+  existingSecretKey: OIDC_CLIENT_SECRET
+
+# Ed25519 key that signs commands for direct delivery drivers (helm, managed). Flux and Argo CD need none.
+# The Secret is charthouse-command-signing, key private-key.pem, mounted at
+# /var/run/secrets/charthouse/command-signing/private-key.pem (COMMAND_SIGNING_KEY_FILE).
+signingKey:
+  # Generate it into the Secret on install (kept across upgrades and uninstall).
+  generate: false
+  # Or name a Secret you created (openssl genpkey -algorithm ed25519 -out private-key.pem;
+  # kubectl -n charthouse create secret generic charthouse-command-signing --from-file=private-key.pem).
+  existingSecret: ""
+
+# Extra CA certificates (private Helm repos, registries, OIDC, S3, Postgres TLS). One ConfigMap or Secret key in
+# PEM: NODE_EXTRA_CA_CERTS for the API (and migrate), the system cert directory for the scanner's Trivy.
+caBundle:
+  configMap: ""
+  secret: ""
+  key: ca.crt
+
+# Internal hosts the API may reach although they resolve to private addresses: Helm repos, registries, Git
+# servers, webhook receivers. One list for both halves of the SSRF guard:
+#   allow  -> CHARTHOUSE_FETCH_ALLOW_PRIVATE (host name, *.suffix, IP or CIDR)
+#   cidr / to -> an egress rule in the API's NetworkPolicy (a NetworkPolicy can't name hosts; give the CIDR, or
+#                pod/namespace selectors for in-cluster services). An IP/CIDR allow is used as the cidr.
+#   ports  -> default [443, 80]
+#   scanner: true -> also let the scanner reach it (an internal registry it pulls images from; ports default [443])
+#   - { allow: charts.corp.example, cidr: 10.20.30.0/24 }
+#   - { allow: 10.40.0.0/16, ports: [443] }
+#   - allow: gitlab.tools.svc
+#     to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: tools } } }]
+internalEndpoints: []
+
+# Mirrors for air-gapped installs.
+securityFeeds:
+  kevUrl: ""          # SECURITY_KEV_URL: internal copy of CISA KEV JSON
+  epssUrl: ""         # SECURITY_EPSS_URL: internal copy of FIRST EPSS CSV(.gz)
+  trivyDbRepository: ""  # TRIVY_DB_REPOSITORY (scanner): registry.internal/aquasecurity/trivy-db:2
+
+# GET /metrics (Prometheus) with a generated bearer token (METRICS_TOKEN in the hub's Secret).
+metrics:
+  enabled: false
+
+# Create the first owner with a Job after install (enterprise installs without a setup code). The password comes
+# from a Secret you create (key: password, 12+ characters). Runs once, on install.
+owner:
+  email: ""
+  name: ""
+  org: Platform
+  existingSecret: ""
+  existingSecretKey: password
+
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}
+  tls:
+    enabled: false
+    # Empty: <fullname>-tls (e.g. issued by cert-manager via annotations).
+    secretName: ""
+
+# Gateway API HTTPRoute instead of (or besides) the Ingress.
+gateway:
+  enabled: false
+  parentRefs: []
+  #  - name: public
+  #    namespace: gateway-system
+  #    sectionName: https
+  annotations: {}
+
+networkPolicies:
+  enabled: true
+  # How DNS pods are labelled in your cluster.
+  dnsPodSelector:
+    matchLabels: { k8s-app: kube-dns }
+  # NetworkPolicy peers for an external Postgres (port 5432). Empty: 5432 to any address.
+  databasePeers: []
+  # Public ports the API may reach (Helm repos, registries, GitHub, OIDC, webhooks). Add 587/465 for SMTP.
+  apiPublicPorts: [443, 80]
+  # Extra egress rules for the API (NetworkPolicyEgressRule objects).
+  apiExtraEgress: []
+
+serviceAccount:
+  create: true
+  name: ""
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+  seccompProfile: { type: RuntimeDefault }
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities: { drop: ["ALL"] }
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+podLabels: {}
+
+# Per component: replicas and resources default from the profile (null / {} = profile).
+api:
+  replicas: null
+  resources: {}
+  # Proxies in front of the web app appending to X-Forwarded-For.
+  trustedProxyHops: 1
+  # Extra environment (GITOPS_GITHUB_API_HOSTS, SMTP_*, RETENTION_*, IMAGE_WATCH_POLL, ...; docs/handbook/configuration.md).
+  env: {}
+  extraEnv: []
+  extraEnvFrom: []
+  # The GitHub App key Secret (private-key.pem), mounted optional: create it any time, no restart needed.
+  githubAppSecret: charthouse-github-app
+  # Credential Secrets laid out under /var/run/secrets/charthouse/ (projected, read-only):
+  #   - { secret: charthouse-gitops-infrastructure, items: [{ key: token, path: gitops/infrastructure/token }] }
+  #   - secret: charthouse-oci-ghcr
+  #     items: [{ key: username, path: oci/ghcr/username }, { key: password, path: oci/ghcr/password }]
+  secretMounts: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  topologySpreadConstraints: []
+  podDisruptionBudget: true
+
+web:
+  replicas: null
+  resources: {}
+  env: {}
+  topologySpreadConstraints: []
+  podDisruptionBudget: true
+
+renderer:
+  # Rendered checks and object diffs on plans. Off: plans say they couldn't render.
+  enabled: true
+  replicas: null
+  resources: {}
+  env: {}
+  topologySpreadConstraints: []
+  podDisruptionBudget: true
+
+scanner:
+  # Image vulnerability scans and SBOMs. Off: versions list images and misconfigurations, nothing is scanned.
+  enabled: true
+  # One replica: the DB mirror lives on its volume. Scale with SCAN_CONCURRENCY first.
+  replicas: 1
+  resources: {}
+  env: {}
+  persistence:
+    # null: the profile decides (default: emptyDir, small: PVC).
+    enabled: null
+    size: 5Gi
+    storageClass: ""

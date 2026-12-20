@@ -1,0 +1,38 @@
+{
+  "name": "api",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "The Charthouse API service: Hono on Bun serving the oRPC procedures (@charthouse/contracts over @charthouse/domain), health and readiness. Deployed independently of the web app.",
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "build": "bun build src/index.ts --target=bun --outdir=dist",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "auth:create-owner": "bun src/scripts/create-owner.ts",
+    "dev:seed-fleet": "bun src/scripts/seed-fleet.ts"
+  },
+  "dependencies": {
+    "@charthouse/contracts": "workspace:*",
+    "@charthouse/core": "workspace:*",
+    "@charthouse/db": "workspace:*",
+    "@charthouse/domain": "workspace:*",
+    "@orpc/openapi": "1.15.4",
+    "@orpc/server": "1.15.4",
+    "@orpc/zod": "1.15.4",
+    "@scalar/hono-api-reference": "^0.12.29",
+    "better-auth": "^1.7.29",
+    "drizzle-orm": "0.45.3",
+    "hono": "^4.13.11",
+    "nodemailer": "10.6.0",
+    "yaml": "^2.8.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@charthouse/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "typescript": "^5"
+  }
+}

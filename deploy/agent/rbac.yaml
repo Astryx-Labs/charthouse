@@ -1,0 +1,109 @@
+# Charthouse spoke agent: read-only access to what it reports.
+# (Direct delivery write rights are separate opt-ins: direct/rbac-direct.yaml, direct/rbac-crds.yaml.)
+# No create/update/delete anywhere. The hub never connects to the cluster;
+# the agent reports outbound.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: charthouse-agent
+  namespace: charthouse-agent
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: charthouse-agent
+rules:
+  # Live CRDs: versions, status.storedVersions, spec (hashed; not sent).
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list"]
+  # Flux HelmReleases and Argo CD Applications (skipped if not installed).
+  - apiGroups: ["helm.toolkit.fluxcd.io"]
+    resources: ["helmreleases"]
+    verbs: ["get", "list"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["get", "list"]
+  # Where each Flux release comes from: the chart source's URL (pre-filled
+  # imports) and the Kustomization that applies the HelmRelease, with its path,
+  # prune flag and GitRepository URL (adopting a release into Charthouse).
+  # Specs hold URLs and secret NAMES only; Secrets themselves are not read.
+  # Without these rules the agent reports releases without their origin.
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["helmrepositories", "ocirepositories", "gitrepositories"]
+    verbs: ["get", "list"]
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    verbs: ["get", "list"]
+  # Flux image automation (keep-current): ImagePolicies (the image each one
+  # resolved, from its status) and ImageUpdateAutomations (the path they
+  # rewrite), so Charthouse can show "images by Flux image automation" and
+  # move only the chart. Names and image references only; skipped when Flux's
+  # image controllers aren't installed. Without these rules nothing is
+  # detected (the rest of the report is unchanged). Argo CD Image Updater is
+  # detected from the Applications' annotations (rule above).
+  - apiGroups: ["image.toolkit.fluxcd.io"]
+    resources: ["imagepolicies", "imageupdateautomations"]
+    verbs: ["get", "list"]
+  # Helm release secrets are NOT read by default: listing Secrets can't be
+  # narrowed by type or label in RBAC, so it would grant reading every Secret in
+  # the cluster. Releases installed with plain Helm (no Flux / Argo CD object)
+  # need the opt-in in opt-in/rbac-helm-secrets.yaml plus COLLECT_HELM_SECRETS=true.
+  # Workload health per release: readiness and restart counts (pod names,
+  # specs and logs are never sent), and the images each release runs (spec image
+  # reference + pod status digest; RUNNING_IMAGES=false skips them). Without it,
+  # set WORKLOAD_HEALTH=false.
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  # Resource tree per release: the objects it owns, linked by owner uids, with
+  # status summaries and recent Warning events. ConfigMaps and ServiceAccounts
+  # are listed metadata-only (names, never data); Secrets are not listed for
+  # this. Logs and env values are never read. Without it, set RESOURCE_TREE=false.
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps", "serviceaccounts", "events"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["list"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["list"]
+  # Trivy Operator VulnerabilityReports (optional; skipped when not installed):
+  # CVE IDs, severities and image digests per workload. Remove with VULNERABILITY_REPORTS=false.
+  - apiGroups: ["aquasecurity.github.io"]
+    resources: ["vulnerabilityreports"]
+    verbs: ["list"]
+  # Custom resource counts and preflight (validating live objects against an
+  # upcoming CRD revision, in the agent; only counts and field paths are sent)
+  # need `list` on each CRD's group. RBAC can't say "every custom resource"
+  # without also granting core resources, so name your CRD groups here. CRDs the
+  # agent can't list are reported as "not counted", never as zero.
+  # - apiGroups: ["cert-manager.io", "traefik.io", "gateway.networking.k8s.io"]
+  #   resources: ["*"]
+  #   verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: charthouse-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: charthouse-agent
+subjects:
+  - kind: ServiceAccount
+    name: charthouse-agent
+    namespace: charthouse-agent

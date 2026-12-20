@@ -1,0 +1,8 @@
+{
+  "name": "@charthouse/tsconfig",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Shared TypeScript settings (a workspace package so `turbo prune` carries it into Docker builds).",
+  "files": ["base.json"]
+}

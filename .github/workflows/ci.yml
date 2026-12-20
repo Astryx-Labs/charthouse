@@ -1,0 +1,122 @@
+name: CI
+
+# The quality gate on every pull request and push to main: secret scan,
+# typecheck, unit tests, migration check, and a full build of both apps.
+# The Go agent (apps/agent-go) runs in the same turbo run (go vet, go test
+# -race, go build), cached like the rest; gofmt, govulncheck and the
+# contract-schema check run when the agent or the contract changed, and weekly.
+# Image releases are tag-gated and live in release.yml.
+on:
+  pull_request:
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE", "NOTICE"]
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE", "NOTICE"]
+  # Weekly: govulncheck against the latest vulnerability database even when no Go file changed.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep in lockstep with .bun-version and the Dockerfiles' base images.
+  BUN_VERSION: 1.4.4
+  # helm for the chart tests (charts/test): the same pinned release as release.yml, checksum-verified.
+  HELM_VERSION: v4.3.2
+  HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # DB-backed tests (*.db.test.ts) run against this throwaway database.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: charthouse_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+            zricethezav/gitleaks:v8.24.3 git --redact --verbose --no-banner .
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/agent-go/go.mod
+          cache-dependency-path: apps/agent-go/go.sum
+
+      - run: bun install --frozen-lockfile
+
+      - name: Migrations match the schema
+        run: |
+          bun run db:generate
+          git diff --exit-code -- packages/db/drizzle || { echo "::error::packages/db/src/schema changed without a migration. Run bun run db:generate and commit it."; exit 1; }
+          test -z "$(git status --porcelain packages/db/drizzle)" || { echo "::error::Uncommitted migration files"; git status packages/db/drizzle; exit 1; }
+
+      - name: Install helm (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          curl -sSfL -o "$RUNNER_TEMP/helm.tgz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm.tgz" -C "$RUNNER_TEMP" linux-amd64/helm
+          echo "HELM_BIN=$RUNNER_TEMP/linux-amd64/helm" >> "$GITHUB_ENV"
+
+      # Chart tests (charts/test) run helm lint and helm template as part of `test`.
+      - run: bunx turbo run typecheck test build --cache-dir=.turbo/cache
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/charthouse_test
+
+      # The Go tests (with the race detector) run in turbo above, cached by their inputs. This step only runs when
+      # the agent or the contract it is checked against changed, and on the weekly schedule.
+      - name: Did the Go agent or the contract change?
+        id: go
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          if [ "${{ github.event_name }}" = schedule ] || [ "${{ github.event_name }}" = workflow_dispatch ] \
+            || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null \
+            || ! git diff --quiet "$BASE"...HEAD -- apps/agent-go packages/contracts .github/workflows/ci.yml; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Go agent (gofmt, vulnerabilities, contract schema)
+        if: steps.go.outputs.changed == 'true'
+        working-directory: apps/agent-go
+        env:
+          # The pinned govulncheck release, built from the module proxy (verified against the checksum database).
+          GOVULNCHECK_VERSION: v1.11.0
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l .)" || { echo "::error::gofmt: $(gofmt -l .)"; exit 1; }
+          go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+          bun scripts/schema.ts --check
+
+      - name: Dependency audit
+        run: bun audit --audit-level=high

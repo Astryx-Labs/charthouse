@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+/*
+ * Theme tokens. Every color is defined once with light-dark(); the
+ * data-theme attribute on <html> (set server-side from the `theme` cookie,
+ * see src/lib/theme.ts) picks the scheme:
+ *   light  → color-scheme: light
+ *   dark   → color-scheme: dark
+ *   system → color-scheme: light dark (follows the OS, no script, no flash)
+ *
+ * The palette follows what developer tools converge on:
+ *   - neutral, slightly cool grays (Radix "slate", GitHub Primer) instead of navy
+ *   - monochrome primary actions, as Vercel's Geist does: color is for meaning
+ *   - status colors from the accessible text steps of each scale (Radix 11)
+ *   - Charthouse brass kept as the brand: the logo and highlights, not every button
+ * Text pairs meet WCAG AA (4.5:1) on their backgrounds in both schemes.
+ *
+ * Use the semantic utilities (bg-ink, bg-panel, text-fg, text-muted,
+ * text-brass, border-line, bg-accent text-on-accent, text-safe …), never
+ * raw palette colors, so both themes stay readable.
+ */
+@theme inline {
+  /* Surfaces: page, raised panels, inset areas, hover. */
+  --color-ink: light-dark(#fcfcfd, #111113);
+  --color-panel: light-dark(#ffffff, #18191b);
+  --color-panel-2: light-dark(#f9f9fb, #141517);
+  --color-hover: light-dark(#f0f0f3, #212225);
+  /* Borders: hairlines and stronger separators. */
+  --color-line: light-dark(#e4e5ea, #26282b);
+  --color-line-strong: light-dark(#cdced6, #363a3f);
+  /* Text: primary, secondary, muted (all AA on panel). */
+  --color-fg: light-dark(#1c2024, #edeef0);
+  --color-fg-2: light-dark(#3d4249, #c1c4ca);
+  --color-muted: light-dark(#62666e, #9a9ea6);
+  /* Brand: brass. As text it's darkened in light mode to stay readable. */
+  --color-brass: light-dark(#8f6500, #e3b448);
+  /* Primary action: monochrome, inverted per scheme. */
+  --color-accent: light-dark(#1c2024, #edeef0);
+  --color-on-accent: light-dark(#ffffff, #111113);
+  /* Status. */
+  --color-safe: light-dark(#18794e, #3dd68c);
+  --color-warn: light-dark(#a35200, #ffb224);
+  --color-break: light-dark(#ce2c31, #ff8a87);
+  --color-info: light-dark(#0a66c2, #70b8ff);
+  /* Logo blue (the "house" in the wordmark). */
+  --color-brand: light-dark(#0b6fe0, #2e9bff);
+
+  /* Charts. Categorical slots in fixed order (validated: scripts/validate_palette.js, both modes);
+     status marks are fixed across modes and always ship with a label. */
+  --color-series-1: light-dark(#2a78d6, #3987e5);
+  --color-series-2: light-dark(#eb6834, #d95926);
+  --color-series-3: light-dark(#1baf7a, #199e70);
+  --color-series-4: light-dark(#eda100, #c98500);
+  --color-series-7: light-dark(#6250d6, #9085e9);
+  --color-status-good: #0ca30c;
+  --color-status-warning: #fab219;
+  --color-status-serious: #ec835a;
+  --color-status-critical: #d03b3b;
+  --color-status-neutral: light-dark(#c4c6cd, #4b4f56);
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+html {
+  color-scheme: light dark;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--color-ink);
+  color: var(--color-fg);
+  font-feature-settings: "cv11", "ss01";
+}
+
+::selection {
+  background: light-dark(#d5e6ff, #1f3a5f);
+}
+
+/* Keyboard focus, everywhere, in the info color. */
+:focus-visible {
+  outline: 2px solid var(--color-info);
+  outline-offset: 2px;
+}
+
+/* YAML highlighting in read-only code views: GitHub Primer's syntax colors. */
+.tok-key {
+  color: light-dark(#116329, #7ee787);
+}
+.tok-str {
+  color: light-dark(#0a3069, #a5d6ff);
+}
+.tok-num {
+  color: light-dark(#0550ae, #79c0ff);
+}
+.tok-com {
+  color: light-dark(#6e7781, #8b949e);
+}
+
+/* Slide-in detail panels (components/slide-panel.tsx): 180 ms ease-out from the right; a fade for reduced motion. */
+@keyframes panel-slide-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes panel-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.panel-enter {
+  animation: panel-slide-in 180ms ease-out;
+}
+.panel-scrim {
+  animation: panel-fade-in 180ms ease-out;
+}
+.panel-step {
+  transition:
+    transform 180ms ease-out,
+    opacity 180ms ease-out,
+    filter 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-enter {
+    animation: panel-fade-in 180ms ease-out;
+  }
+  .panel-step {
+    transition: opacity 180ms ease-out;
+  }
+}

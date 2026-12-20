@@ -1,0 +1,10 @@
+{
+  "name": "@charthouse/charts",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "description": "The install charts (charts/charthouse, charts/charthouse-agent) and their helm lint/template tests.",
+  "scripts": {
+    "test": "bun test"
+  }
+}

@@ -1,0 +1,21 @@
+node_modules/
+.turbo/
+.next/
+dist/
+out/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+.env
+.env.*
+!.env.example
+
+# Chart archives pulled while testing imports
+*.tgz
+!packages/**/test/fixtures/*.tgz
+
+.DS_Store
+
+# Local GitOps repos for development (GITOPS_LOCAL_ROOT)
+.dev/

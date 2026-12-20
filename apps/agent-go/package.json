@@ -1,0 +1,24 @@
+{
+  "name": "agent-go",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Charthouse spoke agent (Go): runs in each cluster, reads releases and CRDs (read-only), reports metadata to the hub over an outbound connection; runs signed commands on direct-driver clusters with the Helm SDK.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "go vet ./...",
+    "test": "go test -race ./...",
+    "build": "CGO_ENABLED=0 GOFIPS140=v1.0.0 go build -trimpath -ldflags=\"-s -w\" -o dist/charthouse-agent ./cmd/agent",
+    "schema": "bun scripts/schema.ts",
+    "schema:check": "bun scripts/schema.ts --check",
+    "fake-cluster": "bun dev/fake-cluster.ts"
+  },
+  "dependencies": {
+    "@charthouse/contracts": "workspace:*",
+    "zod": "^4.6.7",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4"
+  }
+}

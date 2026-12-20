@@ -1,0 +1,177 @@
+{{- $fullname := include "charthouse.fullname" . }}
+{{- $secret := include "charthouse.secretName" . }}
+{{- $replicas := include "charthouse.replicas" (dict "ctx" $ "component" "api") | int }}
+{{- $allow := include "charthouse.fetchAllowPrivate" . }}
+# Charthouse API. The migrate init container applies database migrations before the API starts (an advisory lock
+# keeps replicas from migrating at once).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "api") | nindent 4 }}
+spec:
+  replicas: {{ $replicas }}
+  selector:
+    matchLabels:
+      {{- include "charthouse.selectorLabels" (dict "ctx" $ "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      {{- include "charthouse.podMeta" (dict "ctx" $ "component" "api") | nindent 6 }}
+    spec:
+      {{- include "charthouse.podCommon" (dict "ctx" $ "component" "api" "replicas" $replicas "spread" .Values.api.topologySpreadConstraints) | nindent 6 }}
+      initContainers:
+        - name: migrate
+          image: {{ include "charthouse.image" (dict "ctx" $ "component" "migrate" "suffix" "-migrate") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "charthouse.databaseEnv" .| trim | nindent 12 }}
+            {{- if include "charthouse.caEnabled" . }}
+            - { name: NODE_EXTRA_CA_CERTS, value: /etc/charthouse/ca/{{ .Values.caBundle.key }} }
+            {{- end }}
+          resources:
+            {{- include "charthouse.resources" (dict "ctx" $ "component" "migrate" "values" dict) | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          {{- if include "charthouse.caEnabled" . }}
+          volumeMounts:
+            - { name: ca-bundle, mountPath: /etc/charthouse/ca, readOnly: true }
+          {{- end }}
+      containers:
+        - name: api
+          image: {{ include "charthouse.image" (dict "ctx" $ "component" "api" "suffix" "-api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 3001 }
+          env:
+            - { name: NODE_ENV, value: production }
+            - { name: PUBLIC_URL, value: {{ include "charthouse.publicUrl" . | quote }} }
+            # The generated agent install (setup): where agents reach /api/agent/*, and this API's in-cluster address.
+            - { name: AGENT_HUB_URL, value: {{ include "charthouse.agentHubUrl" . | quote }} }
+            - { name: AGENT_INTERNAL_URL, value: {{ printf "http://%s-api.%s.svc.cluster.local:3001" $fullname .Release.Namespace | quote }} }
+            - { name: TRUSTED_PROXY_HOPS, value: {{ .Values.api.trustedProxyHops | quote }} }
+            {{- include "charthouse.databaseEnv" .| trim | nindent 12 }}
+            - name: BETTER_AUTH_SECRET
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: BETTER_AUTH_SECRET } }
+            {{- if .Values.renderer.enabled }}
+            - { name: RENDERER_URL, value: "http://{{ $fullname }}-renderer:8090" }
+            - name: RENDERER_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: RENDERER_TOKEN } }
+            {{- end }}
+            {{- if .Values.scanner.enabled }}
+            - { name: SCANNER_URL, value: "http://{{ $fullname }}-scanner:8091" }
+            - name: SCANNER_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: SCANNER_TOKEN } }
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - name: METRICS_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ $secret }}, key: METRICS_TOKEN } }
+            {{- end }}
+            {{- if $allow }}
+            - { name: CHARTHOUSE_FETCH_ALLOW_PRIVATE, value: {{ $allow | quote }} }
+            {{- end }}
+            {{- if .Values.s3.enabled }}
+            - { name: BLOB_STORE, value: s3 }
+            - { name: S3_ENDPOINT, value: {{ required "s3.endpoint is required with s3.enabled" .Values.s3.endpoint | quote }} }
+            - { name: S3_BUCKET, value: {{ required "s3.bucket is required with s3.enabled" .Values.s3.bucket | quote }} }
+            {{- with .Values.s3.region }}
+            - { name: S3_REGION, value: {{ . | quote }} }
+            {{- end }}
+            {{- $s3secret := required "s3.existingSecret (S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY) is required with s3.enabled" .Values.s3.existingSecret }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: {{ $s3secret }}, key: S3_ACCESS_KEY_ID } }
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: {{ $s3secret }}, key: S3_SECRET_ACCESS_KEY } }
+            {{- end }}
+            {{- if .Values.oidc.enabled }}
+            - { name: OIDC_DISCOVERY_URL, value: {{ required "oidc.discoveryUrl is required with oidc.enabled" .Values.oidc.discoveryUrl | quote }} }
+            - { name: OIDC_CLIENT_ID, value: {{ required "oidc.clientId is required with oidc.enabled" .Values.oidc.clientId | quote }} }
+            - name: OIDC_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: {{ required "oidc.existingSecret is required with oidc.enabled" .Values.oidc.existingSecret }}, key: {{ .Values.oidc.existingSecretKey }} } }
+            {{- end }}
+            {{- if include "charthouse.signingEnabled" . }}
+            - { name: COMMAND_SIGNING_KEY_FILE, value: /var/run/secrets/charthouse/command-signing/private-key.pem }
+            {{- end }}
+            {{- with .Values.securityFeeds.kevUrl }}
+            - { name: SECURITY_KEV_URL, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .Values.securityFeeds.epssUrl }}
+            - { name: SECURITY_EPSS_URL, value: {{ . | quote }} }
+            {{- end }}
+            {{- if include "charthouse.caEnabled" . }}
+            - { name: NODE_EXTRA_CA_CERTS, value: /etc/charthouse/ca/{{ .Values.caBundle.key }} }
+            {{- end }}
+            {{- include "charthouse.envMap" .Values.api.env| trim | nindent 12 }}
+            {{- with .Values.api.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.api.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- include "charthouse.resources" (dict "ctx" $ "component" "api" "values" .Values.api) | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - { name: charthouse-secrets, mountPath: /var/run/secrets/charthouse, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            {{- if include "charthouse.caEnabled" . }}
+            - { name: ca-bundle, mountPath: /etc/charthouse/ca, readOnly: true }
+            {{- end }}
+            {{- with .Values.api.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      # SIGTERM drains: /ready turns 503, in-flight requests finish (5 s), the pool closes.
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        # Credential files the API reads (credentialsRef names only are stored in the database).
+        - name: charthouse-secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ .Values.api.githubAppSecret }}
+                  optional: true
+                  items: [{ key: private-key.pem, path: github-app/private-key.pem }]
+              {{- if include "charthouse.signingEnabled" . }}
+              - secret:
+                  name: {{ include "charthouse.signingSecretName" . }}
+                  optional: true
+                  items: [{ key: private-key.pem, path: command-signing/private-key.pem }]
+              {{- end }}
+              {{- range .Values.api.secretMounts }}
+              - secret:
+                  name: {{ .secret }}
+                  optional: {{ if hasKey . "optional" }}{{ .optional }}{{ else }}true{{ end }}
+                  items:
+                    {{- toYaml .items | nindent 20 }}
+              {{- end }}
+        {{- include "charthouse.caVolume" .| trim | nindent 8 }}
+        {{- with .Values.api.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "charthouse.labels" (dict "ctx" $ "component" "api") | nindent 4 }}
+spec:
+  selector:
+    {{- include "charthouse.selectorLabels" (dict "ctx" $ "component" "api") | nindent 4 }}
+  ports:
+    - { name: http, port: 3001, targetPort: http }

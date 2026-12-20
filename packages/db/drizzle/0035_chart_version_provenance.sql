@@ -1,0 +1,1 @@
+ALTER TABLE "chart_versions" ADD COLUMN "provenance" jsonb;

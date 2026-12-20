@@ -1,0 +1,1 @@
+ALTER TABLE "crd_revisions" ADD COLUMN "subchart" text;

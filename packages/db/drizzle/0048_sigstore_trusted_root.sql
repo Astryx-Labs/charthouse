@@ -1,0 +1,1 @@
+ALTER TABLE "security_feeds" ADD COLUMN "document" text;

@@ -1,0 +1,33 @@
+{
+  "name": "@charthouse/domain",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Framework-independent application operations over @charthouse/db: chart import (archives and Helm repos), CRD tracking and diffs, clusters. Server-only: called by apps/api's oRPC procedures.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./archive": "./src/archive.ts",
+    "./errors": "./src/errors.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --timeout 20000"
+  },
+  "dependencies": {
+    "@charthouse/core": "workspace:*",
+    "@charthouse/db": "workspace:*",
+    "ajv": "^8.20.0",
+    "drizzle-orm": "0.45.3",
+    "nanotar": "^0.2.0",
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@charthouse/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "age-encryption": "^0.3.1",
+    "typescript": "^5"
+  }
+}

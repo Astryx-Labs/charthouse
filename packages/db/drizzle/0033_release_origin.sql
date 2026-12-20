@@ -1,0 +1,1 @@
+ALTER TABLE "observed_releases" ADD COLUMN "origin" jsonb;

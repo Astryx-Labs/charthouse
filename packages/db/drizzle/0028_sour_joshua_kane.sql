@@ -1,0 +1,1 @@
+ALTER TABLE "rollouts" ADD COLUMN "kind" text DEFAULT 'upgrade' NOT NULL;

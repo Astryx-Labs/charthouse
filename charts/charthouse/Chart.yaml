@@ -1,0 +1,16 @@
+apiVersion: v2
+name: charthouse
+description: >-
+  Charthouse hub: Helm chart and CRD management for Kubernetes fleets. API (with its migrate init container),
+  web app, sandboxed renderer, image scanner and an optional bundled Postgres.
+type: application
+# The release workflow sets both from the tag: version = X.Y.Z, appVersion = vX.Y.Z (the image tag).
+version: 0.3.21
+appVersion: "v0.3.21"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/Astryx-Labs/charthouse
+sources:
+  - https://github.com/Astryx-Labs/charthouse
+keywords: [helm, crd, gitops, fleet]
+annotations:
+  artifacthub.io/license: Apache-2.0

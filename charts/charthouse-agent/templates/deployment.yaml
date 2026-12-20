@@ -1,0 +1,215 @@
+{{- $fullname := include "agent.fullname" . }}
+{{- if .Values.token.bootstrap }}
+{{- if or .Values.token.existingSecret .Values.token.value }}{{ fail "Set token.bootstrap alone (a generated install), or token.existingSecret / token.value" }}{{ end }}
+# A generated install: the one-time bootstrap token (1 hour, single use). On first contact the agent exchanges it for
+# this cluster's agent token and keeps that in the token Secret below (the only object it may patch).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $fullname }}-bootstrap
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  token: {{ .Values.token.bootstrap | quote }}
+---
+# Filled by the agent after the exchange; upgrades leave its data alone, and uninstall keeps it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "agent.tokenSecret" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-token
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{{ include "agent.tokenSecret" . | quote }}]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-token
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-token
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
+{{- if .Values.token.value }}
+{{- if .Values.token.existingSecret }}{{ fail "Set token.existingSecret or token.value, not both" }}{{ end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "agent.tokenSecret" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+type: Opaque
+data:
+  token: {{ .Values.token.value | b64enc }}
+---
+{{- end }}
+# The spoke agent: reports outbound to the hub (never inbound to this cluster).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # One agent per cluster: executed command ids are remembered per pod, so never two at once.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      {{- include "agent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agent.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $fullname }}
+      # The agent reads the Kubernetes API with this ServiceAccount (rbac.yaml).
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ if .Values.image.digest }}{{ printf "%s@%s" .Values.image.repository .Values.image.digest }}{{ else }}{{ printf "%s:%s-agent" .Values.image.repository (include "agent.tag" .) }}{{ end }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - { name: CHARTHOUSE_URL, value: {{ include "agent.hubUrl" . | quote }} }
+            - name: CHARTHOUSE_AGENT_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ include "agent.tokenSecret" . }}, key: {{ include "agent.tokenKey" . }}{{ if .Values.token.bootstrap }}, optional: true{{ end }} } }
+            {{- if .Values.token.bootstrap }}
+            - name: CHARTHOUSE_BOOTSTRAP_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ $fullname }}-bootstrap, key: token, optional: true } }
+            - { name: CHARTHOUSE_TOKEN_SECRET, value: {{ include "agent.tokenSecret" . | quote }} }
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            {{- end }}
+            {{- with .Values.clusterId }}
+            - { name: CHARTHOUSE_CLUSTER_ID, value: {{ . | quote }} }
+            {{- end }}
+            {{- with .Values.commandPublicKey }}
+            - { name: COMMAND_PUBLIC_KEY, value: {{ . | quote }} }
+            {{- end }}
+            - { name: REPORT_INTERVAL_SECONDS, value: {{ .Values.reportIntervalSeconds | quote }} }
+            # Plain-Helm releases need the helmSecrets RBAC opt-in.
+            - { name: COLLECT_HELM_SECRETS, value: {{ .Values.helmSecrets | ternary "true" "false" | quote }} }
+            - { name: WORKLOAD_HEALTH, value: {{ .Values.features.workloadHealth | ternary "true" "false" | quote }} }
+            - { name: RUNNING_IMAGES, value: {{ .Values.features.runningImages | ternary "true" "false" | quote }} }
+            - { name: RESOURCE_TREE, value: {{ .Values.features.resourceTree | ternary "true" "false" | quote }} }
+            - { name: COUNT_CUSTOM_RESOURCES, value: {{ .Values.features.countCustomResources | ternary "true" "false" | quote }} }
+            - { name: VULNERABILITY_REPORTS, value: {{ .Values.features.vulnerabilityReports | ternary "true" "false" | quote }} }
+            - { name: PREFLIGHT, value: {{ .Values.features.preflight | ternary "true" "false" | quote }} }
+            # Direct delivery runs helm through the Helm Go SDK in the agent; executed command ids/nonces are
+            # remembered across container restarts.
+            - { name: STATE_DIR, value: /var/lib/charthouse-agent }
+            - { name: TMPDIR, value: /tmp }
+            - { name: SOPS_AGE_KEY_FILE, value: /etc/charthouse/sops-age/{{ .Values.sopsAgeKey.key }} }
+            # Probe endpoints only (GET /healthz, /readyz); no Service exposes them.
+            - { name: HEALTH_PORT, value: "8080" }
+            # The Go GC's soft limit: the container's memory limit.
+            - name: GOMEMLIMIT
+              valueFrom: { resourceFieldRef: { containerName: agent, resource: limits.memory } }
+            {{- if include "agent.caEnabled" . }}
+            - { name: NODE_EXTRA_CA_CERTS, value: /etc/charthouse/ca/{{ .Values.caBundle.key }} }
+            {{- end }}
+            {{- range $k, $v := .Values.env }}
+            - { name: {{ $k }}, value: {{ $v | toString | quote }} }
+            {{- end }}
+          ports:
+            - { name: probes, containerPort: 8080, protocol: TCP }
+          # Readiness: a report reached the hub within READY_AFTER_INTERVALS report intervals.
+          livenessProbe:
+            httpGet: { path: /healthz, port: probes }
+            initialDelaySeconds: 5
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: probes }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            # The root filesystem is read-only: scratch space for the Helm SDK (registry/repository caches) is /tmp.
+            - { name: tmp, mountPath: /tmp }
+            - { name: state, mountPath: /var/lib/charthouse-agent }
+            - { name: sops-age, mountPath: /etc/charthouse/sops-age, readOnly: true }
+            {{- if include "agent.caEnabled" . }}
+            - { name: ca-bundle, mountPath: /etc/charthouse/ca, readOnly: true }
+            # Go adds every file in /etc/pki/tls/certs to the system roots.
+            - { name: ca-bundle, mountPath: /etc/pki/tls/certs, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }
+        - name: state
+          emptyDir: { sizeLimit: 1Mi }
+        - name: sops-age
+          # 0440 for fsGroup 1001 (the agent's user), nobody else.
+          secret: { secretName: {{ .Values.sopsAgeKey.existingSecret }}, optional: true, defaultMode: 288 }
+        {{- if .Values.caBundle.configMap }}
+        - name: ca-bundle
+          configMap:
+            name: {{ .Values.caBundle.configMap }}
+            items: [{ key: {{ .Values.caBundle.key }}, path: {{ .Values.caBundle.key }} }]
+        {{- else if .Values.caBundle.secret }}
+        - name: ca-bundle
+          secret:
+            secretName: {{ .Values.caBundle.secret }}
+            items: [{ key: {{ .Values.caBundle.key }}, path: {{ .Values.caBundle.key }} }]
+        {{- end }}

@@ -1,0 +1,66 @@
+# Charthouse web app (apps/web): Next.js standalone. No database and no
+# secrets: it reaches the API at API_URL and proxies /api/auth, /api/v1,
+# /api/openapi.json and /api/reference on its own origin. Expose only this
+# Service (through your Ingress / Gateway); the API stays on the cluster network,
+# except /api/agent/* if agents in other clusters report to it (see the handbook).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: charthouse-web
+  labels: { app.kubernetes.io/name: charthouse-web, app.kubernetes.io/part-of: charthouse }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: charthouse-web }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: charthouse-web, app.kubernetes.io/part-of: charthouse }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: web
+          # docker build -f apps/web/Dockerfile; pin a digest.
+          image: ghcr.io/astryx-labs/charthouse:v0.3.10
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: API_URL, value: "http://charthouse-api:3001" }
+            # The public origin (the API's PUBLIC_URL): the Origin of server-side API calls (the API's CSRF guard).
+            - { name: PUBLIC_URL, value: "https://charthouse.example.com" }
+            # The hub URL shown in agent install instructions (what agents in other clusters reach).
+            - { name: AGENT_HUB_URL, value: "https://charthouse-agents.example.com" }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { memory: 768Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            # Next.js writes its fetch/image cache here.
+            - { name: next-cache, mountPath: /app/apps/web/.next/cache }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: next-cache, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: charthouse-web
+  labels: { app.kubernetes.io/name: charthouse-web, app.kubernetes.io/part-of: charthouse }
+spec:
+  selector: { app.kubernetes.io/name: charthouse-web }
+  ports:
+    - { name: http, port: 3000, targetPort: http }

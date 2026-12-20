@@ -1,0 +1,127 @@
+# Charthouse spoke agent, one per cluster. Register the cluster in Charthouse (Fleet -> Register cluster, or the
+# setup wizard) to get its token, then:
+#
+#   kubectl create namespace charthouse-agent
+#   kubectl -n charthouse-agent create secret generic charthouse-agent-token --from-literal=token=<token>
+#   helm install charthouse-agent oci://ghcr.io/astryx-labs/charts/charthouse-agent -n charthouse-agent \
+#     --set hubUrl=https://charthouse.example.com --set token.existingSecret=charthouse-agent-token
+#
+# Read-only by default: it lists what it reports and never writes. Every write right below is a separate opt-in,
+# and each matches one in Charthouse (the cluster page shows which the agent has).
+
+# The hub URL the agent reports to (CHARTHOUSE_URL): the hub's agentHubUrl, or its publicUrl.
+hubUrl: ""
+
+# Optional pin (CHARTHOUSE_CLUSTER_ID): refuse commands unless the hub says this token belongs to this cluster.
+clusterId: ""
+
+token:
+  # A Secret holding this cluster's agent token (recommended).
+  existingSecret: ""
+  existingSecretKey: token
+  # Or the token itself: the chart stores it in a Secret (and it is part of Helm's release record).
+  value: ""
+  # Or a one-time bootstrap token from Charthouse's generated install (setup → Agent → Download Helm values): valid
+  # an hour, used once. The agent exchanges it for its own token and keeps that in <fullname>-token.
+  bootstrap: ""
+
+# The hub's command signing public key (base64 SPKI, from the cluster page). Needed for direct delivery and
+# storage-version migrations: without it the agent never asks for commands. Public, so a plain value.
+commandPublicKey: ""
+
+image:
+  repository: ghcr.io/astryx-labs/charthouse
+  # Empty: the chart's appVersion; the agent image is <repository>:<tag>-agent.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+reportIntervalSeconds: 60
+
+# Direct delivery (helm / managed drivers): helm upgrade/rollback/uninstall for signed commands, in these
+# namespaces only (a RoleBinding to the built-in admin ClusterRole in each). Also turn on "Direct apply" for the
+# cluster in Charthouse and set commandPublicKey. Charthouse's approvals are the only gate for direct drivers.
+direct:
+  enabled: false
+  namespaces: []
+  # Chart secrets with the External Secrets backend: create/patch ExternalSecrets in those namespaces.
+  externalSecrets: true
+
+# Server-side apply CustomResourceDefinitions for signed apply-crds commands (cluster-scoped; a separate opt-in,
+# "Apply CRDs" in Charthouse). Charthouse never downgrades or deletes CRDs.
+applyCrds: false
+
+# Apply (or delete) the signature admission policy Charthouse generates, for signed apply-admission-policy
+# commands: a Sigstore ClusterImagePolicy or a Kyverno ClusterPolicy (cluster-scoped). Matches the cluster's
+# "admission policies" opt-in in Charthouse (helm / managed drivers; GitOps clusters get it by pull request).
+admissionPolicies: false
+
+# Report releases installed with plain Helm (no Flux / Argo CD object). RBAC can't narrow listing Secrets by type,
+# so this lets the agent list every Secret in the cluster; it reads only helm.sh/release.v1 ones and never values.
+helmSecrets: false
+
+# Storage-version migrations (any driver): rewrite custom resources of these API groups unchanged, then patch the
+# CRD's status.storedVersions. Can't be undone safely; a separate opt-in in Charthouse.
+storageMigration:
+  enabled: false
+  groups: []          # e.g. [cert-manager.io]
+  crdNames: []        # optional: pin status patches to these CRDs (resourceNames)
+
+# Count custom resources and preflight live objects against upcoming CRD revisions: list on these API groups.
+customResourceGroups: []
+
+# SOPS chart secrets on direct drivers: the age key Secret in this namespace (never give it to Charthouse).
+# Mounted optional: without it, commands carrying SOPS secrets fail cleanly and Charthouse holds those targets.
+sopsAgeKey:
+  existingSecret: charthouse-sops-age
+  key: age.agekey
+
+# Extra CA certificates (the hub's TLS, private Helm repos and OCI registries for direct delivery): added to the
+# agent's trust roots (NODE_EXTRA_CA_CERTS, kept for the name) and the system cert directory.
+caBundle:
+  configMap: ""
+  secret: ""
+  key: ca.crt
+
+# What the agent collects (true unless set). See docs/handbook/configuration.md.
+features:
+  workloadHealth: true
+  runningImages: true
+  resourceTree: true
+  countCustomResources: true
+  vulnerabilityReports: true
+  preflight: true
+
+env: {}
+
+# Sized for the Go agent (one static binary, no runtime): not yet measured on a real cluster. On a synthetic
+# cluster in the Go tests (200 releases, 1000 Helm release Secrets, 600 Deployments, 2400 Pods, drift comparison
+# on) a full report peaked at about 60 MiB of Go heap, fake API server included, and idles near 20 MiB. The limit
+# leaves room for a direct-delivery helm upgrade (charts up to 20 MiB, rendered in memory). GOMEMLIMIT follows
+# the memory limit, so the Go GC works harder before the container would be OOM-killed. Raise both for very
+# large clusters (tens of thousands of pods).
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 192Mi }
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+  seccompProfile: { type: RuntimeDefault }
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities: { drop: ["ALL"] }
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+podLabels: {}

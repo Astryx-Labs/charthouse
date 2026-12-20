@@ -1,0 +1,25 @@
+{
+  "name": "renderer",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "The sandboxed Helm renderer: POST /render runs `helm template` (POST /lint runs `helm lint`) on one packaged chart with merged values and a cluster's Capabilities, in a private temp dir, with a minimal environment and time, output and concurrency limits. No network, no credentials, no cluster access. Called only by the API.",
+  "type": "module",
+  "scripts": {
+    "start": "bun src/index.ts",
+    "dev": "bun --watch src/index.ts",
+    "build": "bun build src/index.ts --target=bun --outdir=dist",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@charthouse/core": "workspace:*",
+    "yaml": "^2.8.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@charthouse/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "typescript": "^5"
+  }
+}

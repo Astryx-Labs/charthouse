@@ -1,0 +1,53 @@
+Charthouse
+Copyright 2026 Astryx Labs
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+-------------------------------------------------------------------------------
+Third-party software
+-------------------------------------------------------------------------------
+
+Charthouse's source code depends on, and its container images contain,
+third-party software under its own licences. The notable ones that are not
+under a permissive MIT/BSD/ISC/Apache-2.0 licence, or that ship as binaries in
+the images, are listed below. The full licence texts are included with each
+package (node_modules/<package>/LICENSE) or in the image.
+
+libvips (via sharp)
+  LGPL-3.0-or-later. Prebuilt libvips binaries are an optional dependency of
+  Next.js (through sharp) and are dynamically linked; they are not modified.
+  https://github.com/libvips/libvips
+
+lightningcss
+  MPL-2.0. https://github.com/parcel-bundler/lightningcss
+
+@vercel/og
+  MPL-2.0 (bundled with Next.js). https://github.com/vercel/next.js
+
+caniuse-lite
+  CC-BY-4.0. Browser support data from caniuse.com by Alexis Deveria.
+  https://github.com/browserslist/caniuse-lite
+
+Helm
+  Apache-2.0. The helm binary is included in the renderer and agent images.
+  Copyright The Helm Authors. https://github.com/helm/helm
+
+Trivy
+  Apache-2.0. The trivy binary is included in the scanner image.
+  Copyright Aqua Security Software Ltd. https://github.com/aquasecurity/trivy
+
+Trivy vulnerability database
+  The scanner downloads and mirrors the Trivy vulnerability DB, an aggregation
+  of advisory data that stays under the licences of its sources (for example,
+  the GitHub Advisory Database under CC-BY-4.0).
+  https://github.com/aquasecurity/trivy-db
+
+Bun
+  MIT. The Bun runtime is the base of every image. Bun bundles JavaScriptCore
+  (WebKit), which is licensed under LGPL-2 and is dynamically linked.
+  https://github.com/oven-sh/bun
+
+PostgreSQL
+  PostgreSQL License. The bundled database in the Helm chart and compose files
+  runs the upstream PostgreSQL image.
+  Copyright The PostgreSQL Global Development Group. https://www.postgresql.org

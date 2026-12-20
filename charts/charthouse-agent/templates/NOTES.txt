@@ -1,0 +1,17 @@
+The Charthouse agent ({{ include "agent.tag" . }}) reports to {{ include "agent.hubUrl" . }} from namespace {{ .Release.Namespace }}.
+
+Check it: kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+(ready once a report reached the hub; the cluster page in Charthouse shows the first report.)
+
+Rights: read-only
+{{- if .Values.direct.enabled }}, direct apply in {{ join ", " .Values.direct.namespaces }}{{ end }}
+{{- if .Values.applyCrds }}, apply CRDs{{ end }}
+{{- if .Values.helmSecrets }}, list Secrets (plain-Helm releases){{ end }}
+{{- if .Values.storageMigration.enabled }}, storage-version migrations ({{ join ", " .Values.storageMigration.groups }}){{ end }}.
+{{- if and (or .Values.direct.enabled .Values.applyCrds .Values.storageMigration.enabled) (not .Values.commandPublicKey) }}
+
+commandPublicKey is not set: the agent won't ask for signed commands until it is (copy it from the cluster page).
+{{- end }}
+{{- if or .Values.direct.enabled .Values.applyCrds .Values.storageMigration.enabled }}
+Each write right also needs its opt-in on the cluster's page in Charthouse.
+{{- end }}

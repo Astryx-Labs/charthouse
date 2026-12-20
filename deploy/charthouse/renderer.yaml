@@ -1,0 +1,97 @@
+# Charthouse sandboxed renderer (apps/renderer): the only place chart templates are evaluated
+# (`helm template`). It gets a packaged chart, merged values and a cluster's Capabilities from the API
+# and returns manifests. It has no network egress, no credentials beyond the token the API calls it
+# with, no service account token, a read-only root filesystem and a small in-memory /tmp.
+#
+# Secret (see secrets.example.yaml):
+#   charthouse-renderer   RENDERER_TOKEN (the same value goes into charthouse-api-env)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: charthouse-renderer
+  labels: { app.kubernetes.io/name: charthouse-renderer, app.kubernetes.io/part-of: charthouse }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: charthouse-renderer }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: charthouse-renderer, app.kubernetes.io/part-of: charthouse }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: renderer
+          # docker build -f apps/renderer/Dockerfile (helm pinned by version + sha256); pin a digest.
+          image: ghcr.io/astryx-labs/charthouse:v0.3.10-renderer
+          ports:
+            - { name: http, containerPort: 8090 }
+          env:
+            - name: RENDERER_TOKEN
+              valueFrom: { secretKeyRef: { name: charthouse-renderer, key: RENDERER_TOKEN } }
+            - { name: RENDER_TMP_DIR, value: /tmp }
+            # Per render: wall-clock limit, helm output cap, packaged chart cap; helm processes at once and queue.
+            - { name: RENDER_TIMEOUT_MS, value: "20000" }
+            - { name: RENDER_MAX_OUTPUT_BYTES, value: "16777216" }
+            - { name: RENDER_MAX_ARCHIVE_BYTES, value: "20971520" }
+            - { name: RENDER_CONCURRENCY, value: "2" }
+            - { name: RENDER_QUEUE, value: "16" }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          # CPU and memory bound every helm process (it runs inside this container).
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 768Mi, ephemeral-storage: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      terminationGracePeriodSeconds: 30
+      volumes:
+        # Private per-render dirs live here (mkdtemp 0700, removed after each render). Memory-backed and
+        # counted against the memory limit; sizeLimit caps the archive + values on disk.
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: charthouse-renderer
+  labels: { app.kubernetes.io/name: charthouse-renderer, app.kubernetes.io/part-of: charthouse }
+spec:
+  selector: { app.kubernetes.io/name: charthouse-renderer }
+  ports:
+    - { name: http, port: 8090, targetPort: http }
+---
+# No egress at all (not even DNS): helm template needs no network, and a chart must not reach any.
+# Ingress only from the API pods, on the renderer port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: charthouse-renderer
+  labels: { app.kubernetes.io/name: charthouse-renderer, app.kubernetes.io/part-of: charthouse }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: charthouse-renderer }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: charthouse-api }
+      ports:
+        - { protocol: TCP, port: 8090 }
+  egress: []

@@ -1,0 +1,122 @@
+# Try Charthouse locally from the published images: Postgres, the API (after its migrations), the web app and the
+# sandboxed renderer; the image scanner with --profile scanner. Everything listens on 127.0.0.1 only.
+#
+#   docker compose -f compose.full.yaml up -d                      # or: --profile scanner up -d
+#   docker compose -f compose.full.yaml logs api | grep "setup code"
+#   open http://localhost:3000/setup
+#
+# CHARTHOUSE_VERSION picks the release (default below). The secrets are fixed DEVELOPMENT values so this works with
+# no setup: never expose this stack beyond your machine. To use your own, put these in a .env file next to it:
+#   BETTER_AUTH_SECRET=$(openssl rand -base64 32)  RENDERER_TOKEN=...  SCANNER_TOKEN=...  POSTGRES_PASSWORD=...
+# For a real install use the Helm chart (docs/handbook/kubernetes.md).
+name: charthouse
+
+x-hardened: &hardened
+  # The release images are linux/amd64 (Docker Desktop on Apple silicon runs them emulated).
+  platform: linux/amd64
+  read_only: true
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  user: "1001:1001"
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: charthouse
+      POSTGRES_DB: charthouse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-charthouse-dev-only}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U charthouse -d charthouse"]
+      interval: 2s
+      retries: 30
+
+  # Applies packages/db/drizzle, then exits; the API starts only after it succeeded.
+  migrate:
+    <<: *hardened
+    image: ghcr.io/astryx-labs/charthouse:${CHARTHOUSE_VERSION:-v0.3.21}-migrate
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://charthouse:${POSTGRES_PASSWORD:-charthouse-dev-only}@db:5432/charthouse
+    networks: [backend]
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *hardened
+    image: ghcr.io/astryx-labs/charthouse:${CHARTHOUSE_VERSION:-v0.3.21}-api
+    environment:
+      # The image runs with NODE_ENV=production, which refuses the "dev-only" defaults below. This file is a
+      # local throwaway install (127.0.0.1 only), so allow them here; never set this on a real install.
+      CHARTHOUSE_INSECURE_DEV_SECRETS: "1"
+      DATABASE_URL: postgresql://charthouse:${POSTGRES_PASSWORD:-charthouse-dev-only}@db:5432/charthouse
+      PUBLIC_URL: http://localhost:3000
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-charthouse-dev-only-auth-secret-0000000000}
+      RENDERER_URL: http://renderer:8090
+      RENDERER_TOKEN: ${RENDERER_TOKEN:-charthouse-dev-only-renderer-token-000000}
+      # The scanner runs only with --profile scanner; without it scans fail and versions still list their images.
+      SCANNER_URL: http://scanner:8091
+      SCANNER_TOKEN: ${SCANNER_TOKEN:-charthouse-dev-only-scanner-token-0000000}
+    tmpfs: [/tmp]
+    # Agents report to /api/agent/* here (AGENT_HUB_URL below); the web app serves everything else.
+    ports: ["127.0.0.1:3001:3001"]
+    networks: [backend, sandbox]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    <<: *hardened
+    image: ghcr.io/astryx-labs/charthouse:${CHARTHOUSE_VERSION:-v0.3.21}
+    environment:
+      API_URL: http://api:3001
+      PUBLIC_URL: http://localhost:3000
+      AGENT_HUB_URL: ${AGENT_HUB_URL:-http://localhost:3001}
+    tmpfs: [/tmp, "/app/apps/web/.next/cache:uid=1001,gid=1001"]
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [backend]
+    depends_on: [api]
+
+  # The sandboxed renderer: on an internal network with the API only, so charts' templates have no way out.
+  renderer:
+    <<: *hardened
+    image: ghcr.io/astryx-labs/charthouse:${CHARTHOUSE_VERSION:-v0.3.21}-renderer
+    environment:
+      RENDERER_TOKEN: ${RENDERER_TOKEN:-charthouse-dev-only-renderer-token-000000}
+      RENDER_TMP_DIR: /tmp
+    tmpfs: ["/tmp:size=128m,uid=1001,gid=1001,mode=0700"]
+    networks: [sandbox]
+
+  # Named volumes start root-owned; the scanner runs as 1001.
+  scanner-volume:
+    image: postgres:17-alpine
+    profiles: [scanner]
+    restart: "no"
+    network_mode: none
+    entrypoint: ["chown", "1001:1001", "/data"]
+    volumes: [scannerdb:/data]
+
+  scanner:
+    <<: *hardened
+    image: ghcr.io/astryx-labs/charthouse:${CHARTHOUSE_VERSION:-v0.3.21}-scanner
+    profiles: [scanner]
+    environment:
+      SCANNER_TOKEN: ${SCANNER_TOKEN:-charthouse-dev-only-scanner-token-0000000}
+    tmpfs: ["/tmp:uid=1001,gid=1001"]
+    volumes: [scannerdb:/var/lib/charthouse-scanner]
+    # Pulls image layers from registries and the Trivy DB: needs egress (backend is a normal network).
+    networks: [backend, sandbox]
+    depends_on:
+      scanner-volume: { condition: service_completed_successfully }
+
+networks:
+  backend: {}
+  sandbox:
+    internal: true
+
+volumes:
+  pgdata:
+  scannerdb:

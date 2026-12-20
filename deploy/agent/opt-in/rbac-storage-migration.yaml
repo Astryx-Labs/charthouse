@@ -1,0 +1,60 @@
+# OPT-IN: lets the agent run storage-version migrations for signed
+# `migrate-storage` commands. Works with every delivery driver (Flux, Argo CD,
+# Helm, Managed): a migration is an in-cluster data operation the agent
+# performs, not a manifest change, so there is no pull request for it.
+#
+# What a migration does, for one CRD at a time:
+#   1. lists every custom resource of the CRD at its current storage version
+#      (paginated) and PUTs each back unchanged; the API server re-encodes it
+#      in the storage version. Never deletes an object or changes its content
+#   2. only when every object succeeded, patches the CRD's
+#      status.storedVersions down to the storage version, so a later CRD can
+#      stop serving the old version
+#
+# This can't be undone safely: helm rollback won't revert it, and an older
+# chart version may not read the rewritten objects. Charthouse's plans say so
+# before the upgrade, and every command and result is in the audit log.
+#
+# Apply only together with "Storage-version migrations" turned on for the
+# cluster in Charthouse (cluster Settings tab; a separate opt-in from direct
+# apply and apply CRDs), and with COMMAND_PUBLIC_KEY set on the agent so it
+# verifies the hub's signed commands.
+#
+# Both grants are cluster-scoped:
+#   - customresourcedefinitions/status patch: for any CRD, unless you pin it
+#     with resourceNames (below) to the CRDs you migrate
+#   - get/list/update on the custom resources: ONLY the API groups you list.
+#     Replace the example group with the group(s) of the CRDs Charthouse
+#     plans migrations for (the rollout's held-target note names them). The
+#     agent checks these rights with SelfSubjectAccessReviews before it writes
+#     anything and refuses the command, naming this file, when one is missing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: charthouse-agent-storage-migration
+rules:
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions/status"]
+    verbs: ["patch"]
+    # resourceNames: ["widgets.example.com"]
+  # The custom resources to rewrite: one rule per CRD group. No delete, no
+  # create, no patch: a no-op update is all a migration needs.
+  - apiGroups: ["example.com"]
+    resources: ["*"]
+    verbs: ["get", "list", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: charthouse-agent-storage-migration
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: charthouse-agent-storage-migration
+subjects:
+  - kind: ServiceAccount
+    name: charthouse-agent
+    namespace: charthouse-agent

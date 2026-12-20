@@ -1,0 +1,10 @@
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+.git
+.env
+.env.*
+# The handbook is rendered by the web app (apps/web/Dockerfile copies it).
+docs/*
+!docs/handbook

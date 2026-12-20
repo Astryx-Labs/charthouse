@@ -1,0 +1,62 @@
+# Local development: Postgres only. `docker compose up -d`, then
+#   bun run db:migrate
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: charthouse-devdb
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: charthouse
+    ports: ["127.0.0.1:55434:5432"]
+    volumes: [charthouse-pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      retries: 30
+  # S3-compatible blob storage for original chart archives (opt-in):
+  #   docker compose --profile s3 up -d
+  #   BLOB_STORE=s3 S3_ENDPOINT=http://localhost:8333 S3_BUCKET=charthouse \
+  #   S3_ACCESS_KEY_ID=charthouse S3_SECRET_ACCESS_KEY=charthouse-dev-secret
+  # Dev credentials only (compose/seaweedfs-s3.json); production reads them from a secret.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.57
+    container_name: charthouse-seaweedfs
+    restart: unless-stopped
+    profiles: [s3]
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=256
+    ports: ["127.0.0.1:8333:8333"]
+    volumes:
+      - charthouse-seaweed:/data
+      - ./compose/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+  # OCI registry for publishing charts (opt-in, development: plain HTTP on localhost, no auth):
+  #   docker compose --profile oci up -d
+  # then add oci://localhost:5001/charts under Settings → Registries.
+  registry:
+    image: registry:2.8.3
+    container_name: charthouse-registry
+    restart: unless-stopped
+    profiles: [oci]
+    ports: ["127.0.0.1:5001:5000"]
+    volumes: [charthouse-registry:/var/lib/registry]
+  # Image scanner (opt-in, development): builds apps/scanner (Trivy pinned by checksum, see its Dockerfile).
+  #   TRIVY_SHA256=<sha256> docker compose --profile scanner up -d --build
+  # then on the API: SCANNER_URL=http://localhost:8091 SCANNER_TOKEN=charthouse-dev-scanner-token-0000000000
+  scanner:
+    build:
+      context: .
+      dockerfile: apps/scanner/Dockerfile
+      args:
+        TRIVY_SHA256: ${TRIVY_SHA256:-}
+    container_name: charthouse-scanner
+    restart: unless-stopped
+    profiles: [scanner]
+    environment:
+      SCANNER_TOKEN: charthouse-dev-scanner-token-0000000000
+    ports: ["127.0.0.1:8091:8091"]
+    volumes: [charthouse-scanner-db:/var/lib/charthouse-scanner]
+volumes:
+  charthouse-scanner-db:
+  charthouse-pgdata:
+  charthouse-registry:
+  charthouse-seaweed:

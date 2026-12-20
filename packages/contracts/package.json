@@ -1,0 +1,25 @@
+{
+  "name": "@charthouse/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "The oRPC contract of the Charthouse API (apps/api): procedures, Zod input/output schemas, typed errors. Client-safe: no server code, no database.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@orpc/contract": "1.15.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@charthouse/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "typescript": "^5"
+  }
+}

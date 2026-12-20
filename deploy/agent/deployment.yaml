@@ -1,0 +1,96 @@
+# Charthouse spoke agent. Expects a Secret `charthouse-agent` in this namespace
+# with CHARTHOUSE_URL and CHARTHOUSE_AGENT_TOKEN (from Fleet → Register cluster).
+#
+# Direct delivery (helm / managed drivers only): also put COMMAND_PUBLIC_KEY (the
+# hub's command signing public key) and CHARTHOUSE_CLUSTER_ID in that Secret; the
+# cluster page's install snippet has both. Without COMMAND_PUBLIC_KEY the agent
+# never asks for commands. Nothing runs until an owner/admin also opts the cluster
+# in on its page, and the agent only gets write rights from direct/rbac-direct.yaml /
+# direct/rbac-crds.yaml, which you bind yourself. Helm runs in the agent (the Helm Go SDK);
+# there is no helm binary.
+#
+# SOPS chart secrets on direct drivers: create the age key in THIS namespace (never
+# give it to Charthouse; register only its public key in Settings → Secrets):
+#   age-keygen -o key.txt
+#   kubectl -n charthouse-agent create secret generic charthouse-sops-age --from-file=age.agekey=key.txt
+# It is mounted read-only below (optional: without it, commands carrying SOPS secrets
+# fail cleanly and Charthouse holds those targets). The agent decrypts in memory only.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: charthouse-agent
+  namespace: charthouse-agent
+  labels: { app.kubernetes.io/name: charthouse-agent }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: charthouse-agent }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: charthouse-agent }
+    spec:
+      serviceAccountName: charthouse-agent
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        fsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: agent
+          # Built from apps/agent-go/Dockerfile (Go, FIPS 140-3 mode); pin a digest in your GitOps repo.
+          image: ghcr.io/astryx-labs/charthouse:v0.3.10-agent
+          envFrom:
+            - secretRef: { name: charthouse-agent }
+          env:
+            - { name: REPORT_INTERVAL_SECONDS, value: "60" }
+            # Off: Flux HelmReleases and Argo CD Applications are still reported. "true" also reads plain-Helm
+            # release Secrets and needs opt-in/rbac-helm-secrets.yaml (Secret read access; see that file).
+            - { name: COLLECT_HELM_SECRETS, value: "false" }
+            # Direct delivery: executed command ids/nonces remembered across restarts.
+            - { name: STATE_DIR, value: /var/lib/charthouse-agent }
+            - { name: TMPDIR, value: /tmp }
+            # SOPS chart secrets: the age key from the charthouse-sops-age Secret (read per command, never logged or sent).
+            - { name: SOPS_AGE_KEY_FILE, value: /etc/charthouse/sops-age/age.agekey }
+            # Probe endpoints only (GET /healthz, /readyz); no Service exposes them and nothing else is served.
+            - { name: HEALTH_PORT, value: "8080" }
+            # The Go GC's soft limit: the container's memory limit.
+            - name: GOMEMLIMIT
+              valueFrom: { resourceFieldRef: { containerName: agent, resource: limits.memory } }
+          ports:
+            - { name: probes, containerPort: 8080, protocol: TCP }
+          # Liveness: the process is up. Readiness: a report reached the hub within 3 report intervals
+          # (READY_AFTER_INTERVALS), so `kubectl get pods` / Flux health checks show an agent that can't report.
+          livenessProbe:
+            httpGet: { path: /healthz, port: probes }
+            initialDelaySeconds: 5
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: probes }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            # Sized for the Go agent; see charts/charthouse-agent/values.yaml for what these are based on.
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 192Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            # The root filesystem is read-only: scratch space for the Helm SDK (registry/repository caches) is /tmp.
+            - { name: tmp, mountPath: /tmp }
+            - { name: state, mountPath: /var/lib/charthouse-agent }
+            - { name: sops-age, mountPath: /etc/charthouse/sops-age, readOnly: true }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }
+        - name: state
+          emptyDir: { sizeLimit: 1Mi }
+        - name: sops-age
+          # Group-readable for fsGroup 1001 (the agent's user), nobody else: 288 is 0440 (decimal, so every YAML parser agrees).
+          secret: { secretName: charthouse-sops-age, optional: true, defaultMode: 288 }

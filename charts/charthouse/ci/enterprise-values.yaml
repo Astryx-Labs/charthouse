@@ -1,0 +1,80 @@
+# Enterprise install: external HA Postgres, S3, OIDC, a private CA, mirrored images and feeds, internal endpoints,
+# the signing key and the first owner from your secret manager. Every Secret named here is created beforehand
+# (External Secrets, SOPS, Vault...); none of their values pass through Helm.
+#
+#   helm install charthouse oci://ghcr.io/astryx-labs/charts/charthouse -n charthouse -f enterprise-values.yaml
+publicUrl: https://charthouse.corp.example
+# Agents in other clusters reach the API on its own host (only /api/agent/* is routed there).
+agentHubUrl: https://charthouse-agents.corp.example
+
+image:
+  repository: registry.corp.example/mirror/charthouse
+
+secrets:
+  # BETTER_AUTH_SECRET, RENDERER_TOKEN, SCANNER_TOKEN (and METRICS_TOKEN with metrics.enabled).
+  existingSecret: charthouse-hub
+
+postgres:
+  bundled: false
+  external:
+    existingSecret: charthouse-database   # DATABASE_URL (CloudNativePG: the cluster's -app secret's uri key)
+    existingSecretKey: DATABASE_URL
+
+s3:
+  enabled: true
+  endpoint: https://s3.corp.example
+  bucket: charthouse
+  region: eu-west-1
+  existingSecret: charthouse-s3            # S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY
+  networkPolicyPeers: []
+
+oidc:
+  enabled: true
+  discoveryUrl: https://sso.corp.example/.well-known/openid-configuration
+  clientId: charthouse
+  existingSecret: charthouse-oidc          # OIDC_CLIENT_SECRET
+
+signingKey:
+  existingSecret: charthouse-command-signing   # private-key.pem (Ed25519, PKCS#8)
+
+caBundle:
+  configMap: corp-ca-bundle
+  key: ca.crt
+
+securityFeeds:
+  kevUrl: https://mirror.corp.example/cisa/known_exploited_vulnerabilities.json
+  epssUrl: https://mirror.corp.example/first/epss_scores-current.csv.gz
+  trivyDbRepository: registry.corp.example/mirror/aquasecurity/trivy-db:2
+
+internalEndpoints:
+  - { allow: charts.corp.example, cidr: 10.20.30.0/24 }
+  - { allow: registry.corp.example, cidr: 10.20.40.0/24, ports: [443], scanner: true }
+  - { allow: 10.50.0.0/16, ports: [443] }
+
+networkPolicies:
+  databasePeers:
+    - ipBlock: { cidr: 10.60.0.0/24 }
+
+metrics:
+  enabled: true
+
+owner:
+  email: platform-lead@corp.example
+  name: Platform Lead
+  org: Platform
+  existingSecret: charthouse-owner         # password
+
+ingress:
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: corp-ca
+  tls:
+    enabled: true
+
+api:
+  env:
+    GITOPS_GITHUB_API_HOSTS: ghe.corp.example
+    RETENTION_AUDIT_DAYS: "2555"
+  secretMounts:
+    - secret: charthouse-gitops-infrastructure
+      items: [{ key: token, path: gitops/infrastructure/token }]

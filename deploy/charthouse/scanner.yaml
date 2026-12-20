@@ -1,0 +1,124 @@
+# Charthouse image scanner (apps/scanner): runs Trivy on images a chart version deploys, pinned by digest,
+# against a mirrored vulnerability DB. Called only by the API (scans and DB refreshes). Unlike the renderer
+# it needs egress: to image registries (to pull layers) and to the Trivy DB's OCI registry (or your internal
+# copy, TRIVY_DB_REPOSITORY). It has no cluster access (no service account token), no credentials of its own
+# (registry pull credentials arrive per request from the API and are never stored), and only a DB volume
+# plus a private /tmp to write to.
+#
+# Secret (see secrets.example.yaml):
+#   charthouse-scanner   SCANNER_TOKEN (the same value goes into charthouse-api-env)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: charthouse-scanner
+  labels: { app.kubernetes.io/name: charthouse-scanner, app.kubernetes.io/part-of: charthouse }
+spec:
+  # One replica: the DB mirror lives on its volume. Scale with SCAN_CONCURRENCY first.
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: charthouse-scanner }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: charthouse-scanner, app.kubernetes.io/part-of: charthouse }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: scanner
+          # docker build -f apps/scanner/Dockerfile (trivy pinned by version + sha256); pin a digest.
+          image: ghcr.io/astryx-labs/charthouse:v0.3.10-scanner
+          ports:
+            - { name: http, containerPort: 8091 }
+          env:
+            - name: SCANNER_TOKEN
+              valueFrom: { secretKeyRef: { name: charthouse-scanner, key: SCANNER_TOKEN } }
+            - { name: SCAN_TMP_DIR, value: /tmp }
+            - { name: SCANNER_DB_DIR, value: /var/lib/charthouse-scanner }
+            # Air-gapped: an internal OCI copy of the Trivy DB.
+            # - { name: TRIVY_DB_REPOSITORY, value: "registry.internal/aquasecurity/trivy-db:2" }
+            # Signature verification (POST /verify, cosign offline): the Sigstore trust root is mirrored with the DB
+            # from the public TUF CDN (tuf-repo-cdn.sigstore.dev), or your internal mirror:
+            # - { name: SIGSTORE_TUF_MIRROR, value: "https://tuf.internal.example" }
+            - { name: SCAN_TIMEOUT_MS, value: "300000" }
+            - { name: SCAN_MAX_OUTPUT_BYTES, value: "33554432" }
+            - { name: SCAN_MAX_SBOM_BYTES, value: "8388608" }
+            - { name: SCAN_CONCURRENCY, value: "2" }
+            - { name: SCAN_QUEUE, value: "16" }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { cpu: "2", memory: 3Gi, ephemeral-storage: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: db, mountPath: /var/lib/charthouse-scanner }
+      terminationGracePeriodSeconds: 60
+      volumes:
+        # Per-scan dirs (pulled layers for one scan, removed afterwards). Disk-backed: images can be large.
+        - name: tmp
+          emptyDir: { sizeLimit: 8Gi }
+        # The Trivy DB mirror (~1 GB per generation, two kept). An emptyDir works too; it re-downloads on restart.
+        - name: db
+          emptyDir: { sizeLimit: 4Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: charthouse-scanner
+  labels: { app.kubernetes.io/name: charthouse-scanner, app.kubernetes.io/part-of: charthouse }
+spec:
+  selector: { app.kubernetes.io/name: charthouse-scanner }
+  ports:
+    - { name: http, port: 8091, targetPort: http }
+---
+# Ingress only from the API pods. Egress: DNS, and HTTPS to registries. Kubernetes NetworkPolicy can't
+# name hosts, so this allows 443 to anything outside the cluster's private ranges; narrow it with your
+# CNI's FQDN policies (Cilium toFQDNs, Calico DNS policy) to your registries and the Trivy DB registry
+# (ghcr.io / mirror.gcr.io, or your internal copy), plus the Sigstore TUF CDN for the trust root
+# (tuf-repo-cdn.sigstore.dev, or SIGSTORE_TUF_MIRROR). Signature checks themselves only talk to registries.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: charthouse-scanner
+  labels: { app.kubernetes.io/name: charthouse-scanner, app.kubernetes.io/part-of: charthouse }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: charthouse-scanner }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: charthouse-api }
+      ports:
+        - { protocol: TCP, port: 8091 }
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"]
+      ports:
+        - { protocol: TCP, port: 443 }

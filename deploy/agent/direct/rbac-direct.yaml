@@ -1,0 +1,66 @@
+# OPT-IN: lets the agent run `helm upgrade --install` / `helm rollback` /
+# `helm uninstall` (remove rollouts) for signed commands from Charthouse
+# (helm / managed delivery drivers only). `admin` includes deleting what the
+# chart created in the namespace, which helm uninstall needs.
+#
+# Apply this only for clusters that use a direct driver, after an owner/admin
+# turned on "Direct apply" for the cluster in Charthouse. Charthouse's approvals
+# and RBAC are the only gate for direct drivers (no Git review), so scope this as
+# narrowly as you can: one RoleBinding per namespace Charthouse may deploy into,
+# bound to the built-in `admin` ClusterRole (everything Helm charts usually
+# create in a namespace, including the release Secrets Helm stores history in).
+#
+# The agent reports what it can do (SelfSubjectAccessReviews for `create
+# secrets` and `patch deployments`), and the cluster page shows "opted in, but
+# the agent lacks RBAC" until this is bound.
+#
+# Charts that create cluster-scoped objects (ClusterRoles, webhooks, …) need more;
+# grant those deliberately. CRDs are separate: see rbac-crds.yaml.
+#
+# Chart secrets are part of the same opt-in. A signed helm-upgrade can carry the
+# chart's secrets, which the agent applies in the release namespace before helm
+# runs: SOPS-encrypted Secrets (decrypted in the agent's memory with its own age
+# key, the charthouse-sops-age Secret; see deployment.yaml) and ExternalSecrets
+# (the External Secrets Operator fetches the values). `admin` already covers
+# Secrets; ExternalSecrets come from the charthouse-agent-secrets ClusterRole below, bound in the same
+# namespaces. Skip the second RoleBinding if your charts use SOPS only (or ESO's
+# aggregated roles already give `admin` ExternalSecrets): the agent reports what
+# it can do, and Charthouse holds a target it can't serve rather than fail it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: charthouse-agent-direct
+  namespace: CHANGE-ME   # the release's namespace; repeat per namespace
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admin
+subjects:
+  - kind: ServiceAccount
+    name: charthouse-agent
+    namespace: charthouse-agent
+---
+# ExternalSecrets in release namespaces (chart secrets with the External Secrets backend).
+# Server-side apply needs get, create and patch; nothing here reads secret values.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: charthouse-agent-secrets
+rules:
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: charthouse-agent-secrets
+  namespace: CHANGE-ME   # the same namespaces as charthouse-agent-direct
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: charthouse-agent-secrets
+subjects:
+  - kind: ServiceAccount
+    name: charthouse-agent
+    namespace: charthouse-agent

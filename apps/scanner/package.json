@@ -1,0 +1,24 @@
+{
+  "name": "scanner",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "The image scanner: POST /scan runs Trivy (vulnerabilities and a CycloneDX SBOM) on one image pinned by digest, against a mirrored vulnerability DB, in a private temp dir with a minimal environment and time, output and concurrency limits. Egress to image registries only, no cluster access, no stored credentials. Called only by the API.",
+  "type": "module",
+  "scripts": {
+    "start": "bun src/index.ts",
+    "dev": "bun --watch src/index.ts",
+    "build": "bun build src/index.ts --target=bun --outdir=dist",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@charthouse/core": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@charthouse/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "typescript": "^5"
+  }
+}

@@ -1,0 +1,16 @@
+# Charthouse hub (API + web) for a Flux-managed cluster. Copy this directory
+# into your GitOps repo (e.g. infrastructure/apps/charthouse/), set the
+# release you want (images are ghcr.io/astryx-labs/charthouse:vX.Y.Z with
+# -api, -migrate, -renderer, -scanner suffixes; the web image has none; each
+# is cosign-signed, so pin by digest where you can), and create the Secrets from secrets.example.yaml
+# with real values (SOPS-encrypted, or from your secret manager). Never commit
+# plaintext secrets.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: charthouse
+resources:
+  - namespace.yaml
+  - api.yaml
+  - web.yaml
+  - renderer.yaml
+  - scanner.yaml
