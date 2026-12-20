@@ -1,18 +1,18 @@
 # syntax=docker/dockerfile:1.7
 
-# The sandboxed renderer (apps/renderer): one Bun file plus a pinned, checksum-verified helm binary, on
+# The sandboxed renderer (apps/renderer): one Bun file plus a helm binary built from a pinned commit, on
 # the FIPS Bun base like the API. It runs chart templates (helm template) and nothing else; the pod spec
 # (deploy/charthouse/renderer.yaml) takes away network egress, credentials and writable storage.
 #
 # Build from the REPOSITORY ROOT:
 #
 #   docker build -f apps/renderer/Dockerfile -t charthouse:renderer \
-#     --build-arg HELM_VERSION=v4.3.2 --build-arg HELM_SHA256=<sha256 of helm-v4.3.2-linux-amd64.tar.gz> .
+#     --build-arg HELM_VERSION=v4.3.3 --build-arg HELM_COMMIT=<commit the tag points at> .
 #
-# HELM_SHA256 is required: take it from https://get.helm.sh/helm-<version>-linux-<arch>.tar.gz.sha256sum
-# and pin it in CI. Both helm v3 and v4 work (same `helm template` flags; see the integration test).
+# HELM_COMMIT is required; release.yml pins it (RENDERER_HELM_*). helm v4 (the -X version paths below are v4's).
 ARG BUN_DEV_IMAGE=ghcr.io/astryx-labs/debian-fipsbase-bun:latest-dev
 ARG BUN_IMAGE=ghcr.io/astryx-labs/debian-fipsbase-bun:latest
+ARG GO_IMAGE=golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
 
 FROM ${BUN_DEV_IMAGE} AS base
 WORKDIR /app
@@ -35,16 +35,24 @@ COPY --from=pruner /pruned/full/ ./
 WORKDIR /app/apps/renderer
 RUN bun build src/index.ts --target=bun --outfile=/out/index.js
 
-# helm, downloaded at build time only and verified against a pinned checksum.
-# BuildKit fetches and checks it (ADD --checksum): the FIPS base has no curl.
-FROM base AS helm
-ARG HELM_VERSION=v4.3.2
-ARG HELM_SHA256
-ARG TARGETARCH=amd64
-ADD --checksum=sha256:${HELM_SHA256} https://get.helm.sh/helm-${HELM_VERSION}-linux-${TARGETARCH}.tar.gz /tmp/helm.tgz
+# helm, built from its source at a pinned commit with a current Go (the release binary's Go and bundled
+# dependencies fail the Trivy gate until upstream ships a fix). HELM_BUMPS lists dependency upgrades applied
+# before building; Go checks every module against go.sum and the public checksum database. The -X flags are
+# the ones helm's Makefile sets. Go back to the release binary (ADD --checksum) once one passes the gate.
+FROM ${GO_IMAGE} AS helm
+ARG HELM_VERSION=v4.3.3
+ARG HELM_COMMIT
+ARG HELM_BUMPS="golang.org/x/net@v0.64.0"
 RUN set -eux; \
-    tar -xzf /tmp/helm.tgz -C /tmp; \
-    install -m 0555 "/tmp/linux-${TARGETARCH}/helm" /usr/local/bin/helm; \
+    test -n "${HELM_COMMIT}"; \
+    git clone --quiet --depth 1 --branch "${HELM_VERSION}" https://github.com/helm/helm.git /src/helm; \
+    cd /src/helm; \
+    test "$(git rev-parse HEAD)" = "${HELM_COMMIT}"; \
+    for m in ${HELM_BUMPS}; do go get "$m"; done; \
+    go mod tidy; \
+    m=helm.sh/helm/v4/internal/version; \
+    CGO_ENABLED=0 go build -trimpath -o /usr/local/bin/helm \
+      -ldflags "-s -w -buildid= -X $m.version=${HELM_VERSION} -X $m.gitCommit=${HELM_COMMIT} -X $m.gitTreeState=clean" ./cmd/helm; \
     /usr/local/bin/helm version --short
 
 FROM ${BUN_IMAGE} AS runner

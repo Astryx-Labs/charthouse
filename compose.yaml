@@ -39,15 +39,17 @@ services:
     profiles: [oci]
     ports: ["127.0.0.1:5001:5000"]
     volumes: [charthouse-registry:/var/lib/registry]
-  # Image scanner (opt-in, development): builds apps/scanner (Trivy pinned by checksum, see its Dockerfile).
-  #   TRIVY_SHA256=<sha256> docker compose --profile scanner up -d --build
+  # Image scanner (opt-in, development): builds apps/scanner (Trivy and cosign built from pinned commits, the
+  # same as release.yml; see its Dockerfile).
+  #   docker compose --profile scanner up -d --build
   # then on the API: SCANNER_URL=http://localhost:8091 SCANNER_TOKEN=charthouse-dev-scanner-token-0000000000
   scanner:
     build:
       context: .
       dockerfile: apps/scanner/Dockerfile
       args:
-        TRIVY_SHA256: ${TRIVY_SHA256:-}
+        TRIVY_COMMIT: ${TRIVY_COMMIT:-4443afacf0ed5869ea54462418ba06d9aaecdc0d}
+        COSIGN_COMMIT: ${COSIGN_COMMIT:-b885999ed48e497e2d8992e9bb89a3b69eedf687}
     container_name: charthouse-scanner
     restart: unless-stopped
     profiles: [scanner]

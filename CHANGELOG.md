@@ -7,6 +7,12 @@ versions may contain breaking changes.
 
 ## [Unreleased]
 
+### Security
+
+- The renderer's helm (v4.3.3) and the scanner's Trivy (0.77.0) are built from source with Go 1.27.5 and
+  `golang.org/x/net` 0.64.0, like cosign (now v3.1.7): the release binaries carried Go 1.27.4 and x/net 0.62.0
+  with fixable HIGH findings.
+
 ### Changed
 
 - The default External Secrets store name is now `{namespace}-secret-store` (migration 0049 changes the
