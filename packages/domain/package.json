@@ -20,8 +20,8 @@
     "@charthouse/core": "workspace:*",
     "@charthouse/db": "workspace:*",
     "ajv": "^8.20.0",
-    "drizzle-orm": "0.45.3",
-    "nanotar": "^0.2.0",
+    "drizzle-orm": "0.45.4",
+    "nanotar": "^0.3.0",
     "yaml": "^2.8.1"
   },
   "devDependencies": {

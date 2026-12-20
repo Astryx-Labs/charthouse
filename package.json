@@ -21,7 +21,7 @@
     "test:db": "bun scripts/test-db.ts"
   },
   "devDependencies": {
-    "turbo": "^2.11.4"
+    "turbo": "^2.11.17"
   },
   "overrides": {
     "dompurify": "3.5.1"
