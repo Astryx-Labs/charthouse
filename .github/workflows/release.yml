@@ -29,15 +29,20 @@ env:
   # cosign that signs the release (a CI tool, not shipped).
   COSIGN_VERSION: v2.6.1
   COSIGN_SHA256: 064954c5d8c7e3b28188eee5b1727b31c411550bc5fefd41aa672d3c761d103a
-  # cosign shipped in the scanner image (signature verification): built from source at this tag's commit,
-  # with the dependency bumps in apps/scanner/Dockerfile (COSIGN_BUMPS).
-  SCANNER_COSIGN_VERSION: v3.1.6
-  SCANNER_COSIGN_COMMIT: 252f10a80ba871152a12e5ee324ad1e02c85d079
+  # cosign shipped in the scanner image (signature verification): built from source at this tag's commit
+  # with Go 1.27.5 (and any bumps in apps/scanner/Dockerfile, COSIGN_BUMPS).
+  SCANNER_COSIGN_VERSION: v3.1.7
+  SCANNER_COSIGN_COMMIT: b885999ed48e497e2d8992e9bb89a3b69eedf687
   BUN_VERSION: 1.4.4
   HELM_VERSION: v4.3.2
   HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+  # helm (renderer) and trivy (scanner) shipped in the images: built from source at the tag's commit with
+  # Go 1.27.5 and the dependency bumps in the Dockerfiles (HELM_BUMPS, TRIVY_BUMPS), until their release
+  # binaries pass the Trivy gate. HELM_VERSION / HELM_SHA256 above is the helm the charts job runs.
+  RENDERER_HELM_VERSION: v4.3.3
+  RENDERER_HELM_COMMIT: cd79a8946f4c14b5c153fe988f14d0b2fe32f11c
   TRIVY_VERSION: 0.77.0
-  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  TRIVY_COMMIT: 4443afacf0ed5869ea54462418ba06d9aaecdc0d
   # The version compiled into the API, web and agent (the release tag; empty on a manual run from a branch,
   # which then reports "<package version>-dev" and is never flagged as skewed).
   VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
@@ -112,8 +117,8 @@ jobs:
           provenance: true
           sbom: true
           build-args: |
-            HELM_VERSION=${{ env.HELM_VERSION }}
-            HELM_SHA256=${{ env.HELM_SHA256 }}
+            HELM_VERSION=${{ env.RENDERER_HELM_VERSION }}
+            HELM_COMMIT=${{ env.RENDERER_HELM_COMMIT }}
           tags: ${{ env.IMAGE }}:sha-${{ github.sha }}-renderer
           cache-from: type=gha,scope=renderer
           cache-to: type=gha,scope=renderer,mode=max
@@ -129,7 +134,7 @@ jobs:
           sbom: true
           build-args: |
             TRIVY_VERSION=${{ env.TRIVY_VERSION }}
-            TRIVY_SHA256=${{ env.TRIVY_SHA256 }}
+            TRIVY_COMMIT=${{ env.TRIVY_COMMIT }}
             COSIGN_VERSION=${{ env.SCANNER_COSIGN_VERSION }}
             COSIGN_COMMIT=${{ env.SCANNER_COSIGN_COMMIT }}
           tags: ${{ env.IMAGE }}:sha-${{ github.sha }}-scanner

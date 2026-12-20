@@ -331,10 +331,16 @@ docker build -f apps/api/Dockerfile --target migrate -t charthouse-migrate .
 docker build -f apps/web/Dockerfile                  -t charthouse-web .
 docker build -f apps/agent-go/Dockerfile             -t charthouse-agent .
 docker build -f apps/renderer/Dockerfile             -t charthouse-renderer \
-  --build-arg HELM_VERSION=v4.3.2 --build-arg HELM_SHA256=<sha256 of the linux tarball> .
+  --build-arg HELM_VERSION=v4.3.3 --build-arg HELM_COMMIT=<commit the tag points at> .
 docker build -f apps/scanner/Dockerfile              -t charthouse-scanner \
-  --build-arg TRIVY_VERSION=0.77.0 --build-arg TRIVY_SHA256=<sha256 of the linux tarball> .
+  --build-arg TRIVY_VERSION=0.77.0 --build-arg TRIVY_COMMIT=<commit the tag points at> \
+  --build-arg COSIGN_VERSION=v3.1.7 --build-arg COSIGN_COMMIT=<commit the tag points at> .
 ```
+
+helm, Trivy and cosign are built from source at the pinned commit with the
+digest-pinned Go image (`GO_IMAGE`), plus any dependency bumps the image scan
+needs (`HELM_BUMPS`, `TRIVY_BUMPS`, `COSIGN_BUMPS`); `release.yml` pins the
+versions and commits.
 
 The base images default to `ghcr.io/astryx-labs/debian-fipsbase-bun` and can
 be overridden with the `BUN_IMAGE` / `BUN_DEV_IMAGE` build args. The agent
