@@ -2,7 +2,7 @@
 #   bun run db:migrate
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     container_name: charthouse-devdb
     restart: unless-stopped
     environment:
