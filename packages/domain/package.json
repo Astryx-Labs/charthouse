@@ -20,14 +20,14 @@
     "@charthouse/core": "workspace:*",
     "@charthouse/db": "workspace:*",
     "ajv": "^8.20.0",
-    "drizzle-orm": "0.45.3",
-    "nanotar": "^0.2.0",
+    "drizzle-orm": "0.45.4",
+    "nanotar": "^0.3.0",
     "yaml": "^2.8.1"
   },
   "devDependencies": {
     "@charthouse/tsconfig": "workspace:*",
-    "@types/bun": "^1.4.4",
-    "age-encryption": "^0.3.1",
+    "@types/bun": "^1.5.0",
+    "age-encryption": "^0.4.0",
     "typescript": "^5"
   }
 }
