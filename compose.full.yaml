@@ -22,7 +22,7 @@ x-hardened: &hardened
 
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: charthouse
@@ -92,7 +92,7 @@ services:
 
   # Named volumes start root-owned; the scanner runs as 1001.
   scanner-volume:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     profiles: [scanner]
     restart: "no"
     network_mode: none
